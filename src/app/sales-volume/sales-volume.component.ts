@@ -129,6 +129,7 @@ type RawRecord = Record<string, unknown>;
 
 const CONFIG_URL = "https://an-upharma-default-rtdb.firebaseio.com/hidden_products/volume_products.json";
 const CATALOG_URL = "https://an-upharma-default-rtdb.firebaseio.com/product_catalog.json";
+const ARCHIVE_BASE_URL = "https://an-upharma-default-rtdb.firebaseio.com/hidden_products/volume_sales_archive";
 
 function normalizeCode(value: unknown): string {
   return String(value ?? "").trim().toUpperCase();
@@ -186,20 +187,32 @@ function extractRows(response: unknown): RawRecord[] {
       <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
         <h2 class="page-title mb-0">Hàng sản lượng</h2>
         <span class="badge bg-blue-lt text-blue">{{ monthLabel }}</span>
-        <span class="text-secondary small">Đã qua {{ dayOfMonth }}/{{ daysInMonth }} ngày ({{ monthPct }}% tháng)</span>
+        <span *ngIf="!viewingArchive" class="text-secondary small">Đã qua {{ dayOfMonth }}/{{ daysInMonth }} ngày ({{ monthPct }}% tháng)</span>
+        <span *ngIf="viewingArchive" class="text-secondary small">Tháng đã kết thúc</span>
+        <select class="form-select form-select-sm" style="width: auto" [(ngModel)]="selectedMonth" (ngModelChange)="onMonthSelected()" [disabled]="loading" title="Chọn tháng để xem">
+          <option *ngFor="let opt of monthOptions" [value]="opt.key">{{ opt.label }}</option>
+        </select>
         <div class="ms-auto d-flex gap-2">
-          <button type="button" class="btn btn-outline-primary" (click)="loadData(true)" [disabled]="loading">
+          <button type="button" class="btn btn-outline-primary" (click)="onReloadClick()" [disabled]="loading">
             <i class="ti ti-refresh me-1"></i>Tải lại
           </button>
-          <button type="button" class="btn btn-primary" (click)="toggleSettings()" [disabled]="loading">
+          <button type="button" class="btn btn-primary" (click)="toggleSettings()" [disabled]="loading || viewingArchive" [title]="viewingArchive ? 'Tháng cũ chỉ xem, không sửa thiết lập' : ''">
             <i class="ti ti-settings me-1"></i>Thiết lập mã &amp; khoán
           </button>
         </div>
       </div>
       <div class="text-secondary small mb-3">
-        Nguồn: đơn bán hàng đồng bộ trên Firebase (từ đầu tháng đến hiện tại, cập nhật hằng giờ).
-        <span *ngIf="loadedAtText">Dữ liệu lúc {{ loadedAtText }}.</span>
+        <ng-container *ngIf="!viewingArchive">
+          Nguồn: đơn bán hàng đồng bộ trên Firebase (từ đầu tháng đến hiện tại, cập nhật hằng giờ).
+          <span *ngIf="loadedAtText">Dữ liệu lúc {{ loadedAtText }}.</span>
+        </ng-container>
+        <ng-container *ngIf="viewingArchive">
+          Nguồn: dữ liệu đã chốt của {{ monthLabel }} lưu trên Firebase<span *ngIf="archiveClosedText"> lúc {{ archiveClosedText }}</span>. Tháng cũ chỉ xem, không sửa được thiết lập mã &amp; khoán.
+        </ng-container>
         <span *ngIf="loading && (products.length || employeeRows.length)" class="text-primary">Đang cập nhật dữ liệu mới…</span>
+      </div>
+      <div *ngIf="viewingArchive && !archiveComplete" class="alert alert-warning py-2" role="alert">
+        Tháng này chưa được chốt hẳn (bản lưu gần nhất có thể chưa gồm những giờ cuối tháng) — số liệu chỉ để tham khảo.
       </div>
 
       <div *ngIf="loading && !products.length && !employeeRows.length" class="alert alert-info d-flex align-items-center gap-2 py-2" role="alert">
@@ -275,7 +288,7 @@ function extractRows(response: unknown): RawRecord[] {
           <button type="button" class="nav-link" [class.active]="activeTab === 'employees'" (click)="setTab('employees')">Nhân viên</button>
         </li>
         <li class="nav-item">
-          <button type="button" class="nav-link" [class.active]="activeTab === 'form'" (click)="setTab('form')">Nhập liệu</button>
+          <button type="button" class="nav-link" [class.active]="activeTab === 'form'" (click)="setTab('form')" [disabled]="viewingArchive" [title]="viewingArchive ? 'Tháng cũ chỉ xem' : ''">Nhập liệu</button>
         </li>
       </ul>
       <p *ngIf="configLoaded && configItems.length" class="text-secondary small mb-3">
@@ -575,6 +588,15 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
   daysInMonth = 0;
   monthPct = 0;
 
+  /** Chọn tháng: tháng hiện tại xem trực tiếp; tháng cũ xem bản đã chốt trong volume_sales_archive. */
+  monthOptions: { key: string; label: string }[] = [];
+  selectedMonth = "";
+  viewingArchive = false;
+  archiveClosedText = "";
+  archiveComplete = false;
+  private currentMonthKey = "";
+  private currentMonthLabel = "";
+
   /** Tổng hợp bán hàng: code -> shopCode -> agg. Giữ riêng khỏi khoán để sửa khoán không cần tải lại. */
   private salesAgg = new Map<string, Map<string, ShopAgg>>();
   private productNames = new Map<string, string>();
@@ -584,6 +606,10 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
     this.daysInMonth = new Date(vnNow.getFullYear(), vnNow.getMonth() + 1, 0).getDate();
     this.monthPct = Math.round((this.dayOfMonth / this.daysInMonth) * 100);
     this.monthLabel = `Tháng ${vnNow.getMonth() + 1}/${vnNow.getFullYear()}`;
+    this.currentMonthLabel = this.monthLabel;
+    this.currentMonthKey = `${vnNow.getFullYear()}-${String(vnNow.getMonth() + 1).padStart(2, "0")}`;
+    this.selectedMonth = this.currentMonthKey;
+    this.monthOptions = [{ key: this.currentMonthKey, label: `${this.monthLabel} (tháng này)` }];
     void this.init();
   }
 
@@ -600,6 +626,7 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
       this.cdr.markForCheck();
       return;
     }
+    void this.loadArchiveMonths();
     await Promise.all([this.loadConfig(), this.loadData(false)]);
   }
 
@@ -610,15 +637,7 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
       const response = await fetch(CONFIG_URL, { cache: "no-store" });
       const data = (await response.json()) as VolumeConfig | null;
       const items = Array.isArray(data?.items) ? data!.items : [];
-      this.configItems = items
-        .map((item) => ({
-          code: normalizeCode(item?.code),
-          quota: Math.max(0, Math.round(Number(item?.quota) || 0)),
-          shopQuotas: this.sanitizeShopQuotas(item?.shopQuotas),
-          unit: String(item?.unit || "").trim(),
-          packSize: Math.max(1, Math.round(Number(item?.packSize) || 1)),
-        }))
-        .filter((item) => item.code);
+      this.configItems = this.sanitizeConfigItems(items);
     } catch {
       this.configItems = [];
       this.errorText = "Chưa đọc được thiết lập mã & khoán trên Firebase — danh sách theo dõi đang trống.";
@@ -627,6 +646,21 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
       this.rebuildView();
       this.cdr.markForCheck();
     }
+  }
+
+  private sanitizeConfigItems(items: unknown[]): VolumeProductConfig[] {
+    return (items || [])
+      .map((raw) => {
+        const item = (raw || {}) as Partial<VolumeProductConfig>;
+        return {
+          code: normalizeCode(item?.code),
+          quota: Math.max(0, Math.round(Number(item?.quota) || 0)),
+          shopQuotas: this.sanitizeShopQuotas(item?.shopQuotas),
+          unit: String(item?.unit || "").trim(),
+          packSize: Math.max(1, Math.round(Number(item?.packSize) || 1)),
+        } as VolumeProductConfig;
+      })
+      .filter((item) => item.code);
   }
 
   private sanitizeShopQuotas(raw: Record<string, number> | undefined): Record<string, number> {
@@ -643,6 +677,9 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
   }
 
   toggleSettings(): void {
+    if (this.viewingArchive) {
+      return;
+    }
     this.setTab("form");
   }
 
@@ -748,7 +785,7 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
   // ── Dữ liệu bán hàng ─────────────────────────────────────────────────
 
   async loadData(forceRefresh: boolean): Promise<void> {
-    if (this.loading) {
+    if (this.loading || this.viewingArchive) {
       return;
     }
     this.loading = true;
@@ -834,6 +871,126 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
       this.progressText = "";
       this.cdr.markForCheck();
     }
+  }
+
+  // ── Lưu trữ tháng ──────────────────────────────────────────────────────
+
+  /** Danh sách tháng đã chốt lấy từ khóa của node lưu trữ (đọc nông, rất nhẹ). */
+  private async loadArchiveMonths(): Promise<void> {
+    try {
+      const response = await fetch(`${ARCHIVE_BASE_URL}.json?shallow=true`, { cache: "no-store" });
+      const data = (await response.json()) as Record<string, unknown> | null;
+      if (!data) {
+        return;
+      }
+      const keys = Object.keys(data)
+        .filter((key) => /^\d{4}-\d{2}$/.test(key) && key !== this.currentMonthKey)
+        .sort()
+        .reverse();
+      const options = [{ key: this.currentMonthKey, label: `${this.currentMonthLabel} (tháng này)` }];
+      for (const key of keys) {
+        const [year, month] = key.split("-");
+        options.push({ key, label: `Tháng ${Number(month)}/${year}` });
+      }
+      this.monthOptions = options;
+      this.cdr.markForCheck();
+    } catch {
+      /* Không đọc được danh sách tháng cũ — trang vẫn dùng tháng hiện tại như cũ. */
+    }
+  }
+
+  async onMonthSelected(): Promise<void> {
+    if (this.loading) {
+      return;
+    }
+    if (this.selectedMonth === this.currentMonthKey) {
+      this.viewingArchive = false;
+      this.archiveClosedText = "";
+      this.archiveComplete = false;
+      this.monthLabel = this.currentMonthLabel;
+      this.errorText = "";
+      this.cdr.markForCheck();
+      await Promise.all([this.loadConfig(), this.loadData(false)]);
+      return;
+    }
+    await this.loadArchiveMonth(this.selectedMonth);
+  }
+
+  onReloadClick(): void {
+    if (this.viewingArchive) {
+      void this.loadArchiveMonth(this.selectedMonth);
+    } else {
+      void this.loadData(true);
+    }
+  }
+
+  /** Nạp một tháng đã chốt: số bán + bộ khoán đều lấy từ bản lưu tại thời điểm chốt. */
+  private async loadArchiveMonth(key: string): Promise<void> {
+    this.loading = true;
+    this.errorText = "";
+    this.failedShops = [];
+    this.progressText = "Đang tải dữ liệu tháng đã chốt…";
+    this.cdr.markForCheck();
+    try {
+      const response = await fetch(`${ARCHIVE_BASE_URL}/${key}.json`, { cache: "no-store" });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const node = (await response.json()) as {
+        complete?: boolean;
+        closedAt?: string | null;
+        updatedAt?: string;
+        config?: { items?: unknown[] };
+        names?: Record<string, string>;
+        agg?: Record<string, Record<string, { units: Record<string, number>; amount: number; employees: Record<string, { units: Record<string, number>; amount: number }> }>>;
+      } | null;
+      if (!node || !node.agg) {
+        this.errorText = "Chưa có dữ liệu lưu trữ của tháng này.";
+        return;
+      }
+      const agg = new Map<string, Map<string, ShopAgg>>();
+      for (const [code, byShop] of Object.entries(node.agg)) {
+        const shopMap = new Map<string, ShopAgg>();
+        for (const [shop, value] of Object.entries(byShop)) {
+          const employees = new Map<string, EmpAgg>();
+          for (const [name, emp] of Object.entries(value.employees || {})) {
+            employees.set(name, { units: new Map(Object.entries(emp.units || {})), amount: emp.amount || 0 });
+          }
+          shopMap.set(shop, { units: new Map(Object.entries(value.units || {})), amount: value.amount || 0, employees });
+        }
+        agg.set(code, shopMap);
+      }
+      this.salesAgg = agg;
+      this.productNames = new Map(Object.entries(node.names || {}));
+      this.configItems = this.sanitizeConfigItems(Array.isArray(node.config?.items) ? node.config!.items : []);
+      this.configLoaded = true;
+      this.viewingArchive = true;
+      this.archiveComplete = node.complete === true;
+      const stamp = node.closedAt || node.updatedAt || "";
+      this.archiveClosedText = stamp ? this.formatArchiveTime(stamp) : "";
+      this.loadedAtText = this.archiveClosedText;
+      const [year, month] = key.split("-");
+      this.monthLabel = `Tháng ${Number(month)}/${year}`;
+      if (this.activeTab === "form") {
+        this.activeTab = "shops";
+      }
+      await this.fillMissingNames();
+      this.rebuildView();
+    } catch (error) {
+      this.errorText = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.loading = false;
+      this.progressText = "";
+      this.cdr.markForCheck();
+    }
+  }
+
+  private formatArchiveTime(iso: string): string {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    return date.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit", year: "numeric", hour12: false });
   }
 
   private static readonly AGG_CACHE_KEY = "hang-san-luong-agg-v1";
@@ -1157,6 +1314,9 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
   }
 
   setTab(tab: "shops" | "employees" | "form"): void {
+    if (tab === "form" && this.viewingArchive) {
+      return;
+    }
     this.activeTab = tab;
     if (tab === "form") {
       this.openDraft();
