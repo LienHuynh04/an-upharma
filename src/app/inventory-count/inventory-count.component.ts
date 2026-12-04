@@ -615,6 +615,75 @@ export class InventoryCountComponent implements OnInit {
     this.noticeMessage = "";
   }
 
+  /**
+   * Physical keyboard for the two counting sheets, so counting also works
+   * with a real keyboard on a PC: digits (and "." on the quantity sheet) go
+   * to the same handlers as the on-screen pads, Backspace deletes one
+   * character, Delete clears, Enter confirms and Escape closes. While the
+   * focus sits in a real field the native typing wins and this stays out of
+   * the way; while a pad button holds the focus, Enter keeps its native
+   * meaning (it presses that button).
+   */
+  @HostListener("document:keydown", ["$event"])
+  onCountingSheetKeydown(event: KeyboardEvent): void {
+    if (event.metaKey || event.ctrlKey || event.altKey) {
+      return;
+    }
+    if (!this.codePadOpen && !this.activeProduct) {
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    const tag = target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target?.isContentEditable ?? false)) {
+      return;
+    }
+    const onButton = tag === "BUTTON";
+    const key = event.key;
+    if (this.codePadOpen) {
+      if (/^\d$/.test(key)) {
+        event.preventDefault();
+        this.searchKeypadPress(key);
+      } else if (key === "Backspace") {
+        event.preventDefault();
+        this.searchKeypadPress("back");
+      } else if (key === "Delete") {
+        event.preventDefault();
+        this.searchKeypadPress("clear");
+      } else if (key === "Enter" && !onButton) {
+        event.preventDefault();
+        this.searchKeypadPress("enter");
+      } else if (key === "Escape") {
+        event.preventDefault();
+        this.closeCodePad();
+      }
+      return;
+    }
+    // Quantity sheet of the staff app (the manager form has real inputs and
+    // is left to native typing).
+    if (!this.staffMode || !this.activeProduct) {
+      return;
+    }
+    if (/^\d$/.test(key)) {
+      event.preventDefault();
+      this.keypadPress(key);
+    } else if (key === "." || key === ",") {
+      event.preventDefault();
+      this.keypadPress(".");
+    } else if (key === "Backspace") {
+      event.preventDefault();
+      this.keypadPress("back");
+    } else if (key === "Delete") {
+      event.preventDefault();
+      this.keypadPress("clear");
+    } else if (key === "Enter" && !onButton) {
+      event.preventDefault();
+      this.saveCount();
+    } else if (key === "Escape") {
+      event.preventDefault();
+      this.closeCountForm();
+    }
+  }
+
   saveCount(): void {
     const product = this.activeProduct;
     const session = this.currentSession;
