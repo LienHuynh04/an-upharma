@@ -1,10 +1,12 @@
 import { CommonModule } from "@angular/common";
-import { Component, ElementRef, HostListener, OnInit, ViewChild } from "@angular/core";
+import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild } from "@angular/core";
+import { NavigationEnd, Router } from "@angular/router";
+import { Subscription } from "rxjs";
+import { StaffAuthService } from "../staff-auth.service";
+import { UpharmaService } from "../upharma.service";
 
 /**
- * Modal chúc mừng kỷ niệm 1 năm. Gắn ở root của app nên hiện ngay khi
- * tải trang, dù đã đăng nhập hay chưa, và hiện ở MỌI lần tải trang —
- * không lưu cache, không điều kiện (theo yêu cầu của chủ web).
+ * Modal chúc mừng kỷ niệm 1 năm. Chỉ hiển thị khi có phiên đăng nhập.
  */
 
 @Component({
@@ -64,7 +66,7 @@ import { Component, ElementRef, HostListener, OnInit, ViewChild } from "@angular
             <svg class="anniv-heart" viewBox="0 0 14 12"><path d="M2 0h4v2h2V0h4v2h2v6H12v2H10v2H8v-2H6V8H4V6H2V4H0V2h2z" fill="#35c4f3" transform="translate(0,0) scale(0.92)"/><rect x="2" y="2" width="2" height="2" fill="#fff" opacity="0.85"/></svg>
           </div>
 
-          <button type="button" class="anniv-close-btn" (click)="close()">Đóng</button>
+          <button type="button" class="anniv-close-btn" (click)="close()">OK chị yêu ❤</button>
         </div>
 
         <svg class="anniv-zig anniv-zig-1" viewBox="0 0 60 16" aria-hidden="true"><polyline points="0,12 10,4 20,12 30,4 40,12 50,4 60,12" fill="none" stroke="#b388ff" stroke-width="4"/></svg>
@@ -180,10 +182,43 @@ import { Component, ElementRef, HostListener, OnInit, ViewChild } from "@angular
     @keyframes anniv-twinkle { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.15); } }
   `],
 })
-export class AnniversaryModalComponent implements OnInit {
+export class AnniversaryModalComponent implements OnInit, OnDestroy {
   visible = false;
+  private wasAuthenticated = false;
+  private routerSubscription?: Subscription;
+
+  constructor(
+    private readonly router: Router,
+    private readonly staffAuthService: StaffAuthService,
+    private readonly upharmaService: UpharmaService,
+  ) {}
 
   ngOnInit(): void {
+    this.wasAuthenticated = this.isAuthenticated();
+    if (this.wasAuthenticated) this.show();
+
+    this.routerSubscription = this.router.events.subscribe((event) => {
+      if (!(event instanceof NavigationEnd)) return;
+
+      const authenticated = this.isAuthenticated();
+      if (authenticated && !this.wasAuthenticated) {
+        this.show();
+      } else if (!authenticated) {
+        this.visible = false;
+      }
+      this.wasAuthenticated = authenticated;
+    });
+  }
+
+  ngOnDestroy(): void {
+    this.routerSubscription?.unsubscribe();
+  }
+
+  private isAuthenticated(): boolean {
+    return this.upharmaService.isAuthenticated() || this.staffAuthService.hasSession();
+  }
+
+  private show(): void {
     this.visible = true;
     window.setTimeout(() => this.launchFireworks(), 80);
   }
