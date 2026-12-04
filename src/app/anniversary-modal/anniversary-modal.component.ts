@@ -2,16 +2,10 @@ import { CommonModule } from "@angular/common";
 import { Component, ElementRef, HostListener, OnInit, ViewChild } from "@angular/core";
 
 /**
- * Modal chúc mừng kỷ niệm 1 năm, hiện khi mở web (sau đăng nhập).
- * Quy tắc hiện (chỉnh tại đây):
- * - Chỉ hiện khi hiệu ứng lễ hội đang bật (Cài đặt > Hiệu ứng lễ hội,
- *   localStorage "upharma_holiday_fx" khác "false").
- * - Chỉ hiện tới hết ngày SHOW_UNTIL.
- * - Mỗi ngày hiện tối đa 1 lần cho mỗi trình duyệt
- *   (localStorage "upharma_anniversary_modal_day" = ngày đã hiện).
+ * Modal chúc mừng kỷ niệm 1 năm. Gắn ở root của app nên hiện ngay khi
+ * tải trang, dù đã đăng nhập hay chưa, và hiện ở MỌI lần tải trang —
+ * không lưu cache, không điều kiện (theo yêu cầu của chủ web).
  */
-const SHOW_UNTIL = "2026-12-31";
-const SHOWN_DAY_KEY = "upharma_anniversary_modal_day";
 
 @Component({
   selector: "app-anniversary-modal",
@@ -190,19 +184,8 @@ export class AnniversaryModalComponent implements OnInit {
   visible = false;
 
   ngOnInit(): void {
-    try {
-      if (localStorage.getItem("upharma_holiday_fx") === "false") return;
-      const today = this.todayKey();
-      if (today > SHOW_UNTIL) return;
-      if (localStorage.getItem(SHOWN_DAY_KEY) === today) return;
-      localStorage.setItem(SHOWN_DAY_KEY, today);
-      window.setTimeout(() => {
-        this.visible = true;
-        window.setTimeout(() => this.launchFireworks(), 80);
-      }, 600);
-    } catch {
-      /* localStorage unavailable: stay hidden */
-    }
+    this.visible = true;
+    window.setTimeout(() => this.launchFireworks(), 80);
   }
 
   close(): void {
@@ -276,10 +259,4 @@ export class AnniversaryModalComponent implements OnInit {
     }
   }
 
-  private todayKey(): string {
-    const d = new Date();
-    const mm = String(d.getMonth() + 1).padStart(2, "0");
-    const dd = String(d.getDate()).padStart(2, "0");
-    return `${d.getFullYear()}-${mm}-${dd}`;
-  }
 }

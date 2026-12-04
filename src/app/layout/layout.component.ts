@@ -14,12 +14,11 @@ import { STAFF_PAGE_OPTIONS, StaffAuthService, StaffPageOption } from "../staff-
 import { ShopVisibilityService } from "../shop-visibility.service";
 import { TabStateService, OpenTab } from "../tab-state.service";
 import { TabReuseStrategy } from "../tab-reuse.strategy";
-import { AnniversaryModalComponent } from "../anniversary-modal/anniversary-modal.component";
 
 @Component({
   selector: "app-layout",
   standalone: true,
-  imports: [CommonModule, RouterLink, RouterLinkActive, RouterOutlet, AnniversaryModalComponent],
+  imports: [CommonModule, RouterLink, RouterLinkActive, RouterOutlet],
   templateUrl: "./layout.component.html",
   styleUrl: "./layout.component.css",
 })
