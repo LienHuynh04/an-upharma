@@ -557,6 +557,237 @@ function sanitizePIIDeep(value) {
   return value;
 }
 
+// ── VOLUME SALES ARCHIVE START ──
+// Monthly archive of the sales-volume page (Hang san luong): every sync run
+// snapshots the CURRENT month's pre-aggregated sales into
+// hidden_products/volume_sales_archive/{YYYY-MM} and backfills any of the 3
+// most recent CLOSED months whose archive is not final yet, fetching that
+// month's full range from the sales API. A closed month is written once with
+// complete=true and never touched again, so past months survive the monthly
+// rollover of the sales_report nodes. The quota config is snapshotted into
+// each archive node so historical percentages keep using that month's quotas.
+// Aggregation mirrors the page exactly (same field fallbacks and unit
+// bucketing as buildVolumeSalesAgg on the Thao sync script):
+// agg[code][shop] = { units: { unit: qty }, amount, employees: { name: { units, amount } } }.
+function volumeAggPickField(row, keys) {
+  for (const key of keys) {
+    const value = row ? row[key] : undefined;
+    if (value !== undefined && value !== null && value !== "") {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function volumeAggParseNumber(value) {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : 0;
+  }
+  if (value === null || value === undefined) {
+    return 0;
+  }
+  const text = String(value).trim();
+  if (!text) {
+    return 0;
+  }
+  const normalized = text
+    .replace(/\s+/g, "")
+    .replace(/\.(?=\d{3}(\D|$))/g, "")
+    .replace(",", ".");
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function buildVolumeSalesAgg(shopRowsList, monthKey, updatedAt) {
+  const agg = {};
+  const names = {};
+  let totalRows = 0;
+  for (const entry of shopRowsList) {
+    const shopCode = entry ? entry.shopCode : "";
+    const rows = entry ? entry.rows : null;
+    if (!shopCode || !Array.isArray(rows)) {
+      continue;
+    }
+    for (const row of rows) {
+      if (!row || typeof row !== "object") {
+        continue;
+      }
+      const code = String(
+        volumeAggPickField(row, ["ProductID", "ProductCode", "Product_ID", "MaSP", "ItemCode", "Code"]) ?? "",
+      )
+        .trim()
+        .toUpperCase();
+      if (!code) {
+        continue;
+      }
+      totalRows++;
+      const name = String(volumeAggPickField(row, ["ProductName", "Product_Name", "TenSP", "Name"]) || "").trim();
+      if (name && !names[code]) {
+        names[code] = name;
+      }
+      const qty = volumeAggParseNumber(volumeAggPickField(row, ["Quantity", "Qty", "SL", "SoLuong", "AmountQty"]) || 0);
+      const unitLabel = String(volumeAggPickField(row, ["UnitOfMeasure", "Unit", "DonViTinh", "UnitName"]) || "").trim();
+      const amount = volumeAggParseNumber(
+        volumeAggPickField(row, ["AmountIncludingVAT", "AmountIncludingAdjust", "Amount", "TotalAmount", "ThanhTien"]) || 0,
+      );
+      const seller =
+        String(
+          volumeAggPickField(row, [
+            "SalesName",
+            "EmployeeName",
+            "StaffName",
+            "SalesStaffName",
+            "UserName",
+            "FullName",
+            "Employee",
+            "EmpName",
+            "SellerName",
+          ]) || "",
+        ).trim() || "Không rõ người bán";
+      const byShop = agg[code] || (agg[code] = {});
+      const shopAgg = byShop[shopCode] || (byShop[shopCode] = { units: {}, amount: 0, employees: {} });
+      shopAgg.units[unitLabel] = (shopAgg.units[unitLabel] || 0) + qty;
+      shopAgg.amount += amount;
+      const emp = shopAgg.employees[seller] || (shopAgg.employees[seller] = { units: {}, amount: 0 });
+      emp.units[unitLabel] = (emp.units[unitLabel] || 0) + qty;
+      emp.amount += amount;
+    }
+  }
+  return { month: monthKey, updatedAt, names, agg, totalRows };
+}
+
+function volumeMonthKey(year, monthIndex) {
+  return `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+}
+
+function volumeMonthRange(year, monthIndex) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  return {
+    start: `${year}-${pad(monthIndex + 1)}-01 00:00:00`,
+    end: `${year}-${pad(monthIndex + 1)}-${pad(lastDay)} 23:59:59`,
+  };
+}
+
+// Writes the current-month snapshot (only from a fully fresh sales_report
+// pass) and backfills closed months 1..3 back that are not final yet.
+// Never throws: archive problems must not break the sync run.
+async function syncVolumeSalesArchive({ db, shops, loginData, shopResults, failedShops }) {
+  const vnNow = getVietnamTimeComponents(new Date());
+  const nowIso = new Date().toISOString();
+
+  let configSnapshot = null;
+  try {
+    const configSnap = await db.ref("hidden_products/volume_products").once("value");
+    configSnapshot = configSnap.val() || null;
+  } catch (configError) {
+    console.warn("[volume_archive] Không đọc được bộ khoán hiện tại (vẫn lưu, config=null):", configError.message);
+  }
+
+  // 1) Current month snapshot — insurance copy, refreshed every run; the
+  //    authoritative freeze is the backfill below once the month closes.
+  const currentKey = volumeMonthKey(vnNow.year, vnNow.month);
+  const anyCarried = (shopResults || []).some((result) => result && result.carriedPrevious);
+  if (failedShops.length === 0 && !anyCarried) {
+    try {
+      const built = buildVolumeSalesAgg(
+        (shopResults || []).map((result) => ({ shopCode: result.shop.ShopCode, rows: result.mappedArray })),
+        currentKey,
+        nowIso,
+      );
+      if (built.totalRows > 0) {
+        await db.ref(`hidden_products/volume_sales_archive/${currentKey}`).set({
+          month: currentKey,
+          complete: false,
+          closedAt: null,
+          updatedAt: nowIso,
+          source: "sync",
+          config: configSnapshot,
+          names: built.names,
+          agg: built.agg,
+          totalRows: built.totalRows,
+        });
+        console.log(`[volume_archive] Đã chụp tháng hiện tại ${currentKey}: ${built.totalRows} dòng, ${Object.keys(built.agg).length} mã.`);
+      } else {
+        console.warn(`[volume_archive] Bỏ qua chụp tháng ${currentKey}: chưa có dòng bán hàng nào.`);
+      }
+    } catch (snapshotError) {
+      console.warn("[volume_archive] Lỗi chụp tháng hiện tại (bỏ qua):", snapshotError.message);
+    }
+  } else {
+    console.warn(
+      `[volume_archive] Bỏ qua chụp tháng ${currentKey}: lượt sales_report chưa tươi hoàn toàn (failed=${failedShops.length}, carried=${anyCarried}).`,
+    );
+  }
+
+  // 2) Backfill closed months (1..3 months back) that are not final yet.
+  for (let offset = 1; offset <= 3; offset++) {
+    let year = vnNow.year;
+    let monthIndex = vnNow.month - offset;
+    while (monthIndex < 0) {
+      monthIndex += 12;
+      year -= 1;
+    }
+    const monthKey = volumeMonthKey(year, monthIndex);
+    try {
+      const existing = await db.ref(`hidden_products/volume_sales_archive/${monthKey}/complete`).once("value");
+      if (existing.val() === true) {
+        continue;
+      }
+      const range = volumeMonthRange(year, monthIndex);
+      console.log(`[volume_archive] Backfill tháng ${monthKey}: tải ${range.start} -> ${range.end} cho ${shops.length} shop...`);
+      const fetched = await mapWithConcurrency(shops, SHOP_CONCURRENCY, async (shop) => {
+        const responseData = await requestUpharma("/SalesInvoice/GetReportSalesByShop", {
+          TimeStart: range.start,
+          TimeEnd: range.end,
+          Search: "",
+          PageNumber: 1,
+          NumberRow: 100000,
+          Token: loginData.Token,
+          uPharmaID: String(loginData.UserInfo.uPharmaID),
+          ShopCode: shop.ShopCode,
+          ShopLst: shop.ShopCode,
+        });
+        if (responseData && responseData.RespCode !== undefined && responseData.RespCode !== 0) {
+          throw new Error(`API RespCode=${responseData.RespCode} ${responseData.RespText || ""}`.trim());
+        }
+        return { shopCode: shop.ShopCode, rows: extractArray(responseData) };
+      });
+      const emptyShops = fetched.filter((entry) => !entry.rows || entry.rows.length === 0);
+      if (emptyShops.length > 0) {
+        console.warn(
+          `[volume_archive] Hoãn backfill ${monthKey}: shop không có dữ liệu tháng này: ${emptyShops.map((e) => e.shopCode).join(", ")}. Sẽ thử lại ở lượt đồng bộ sau.`,
+        );
+        continue;
+      }
+      const built = buildVolumeSalesAgg(fetched, monthKey, nowIso);
+      if (built.totalRows <= 0) {
+        console.warn(`[volume_archive] Hoãn backfill ${monthKey}: tổng số dòng bằng 0.`);
+        continue;
+      }
+      await db.ref(`hidden_products/volume_sales_archive/${monthKey}`).set({
+        month: monthKey,
+        complete: true,
+        closedAt: nowIso,
+        updatedAt: nowIso,
+        source: "backfill",
+        config: configSnapshot,
+        names: built.names,
+        agg: built.agg,
+        totalRows: built.totalRows,
+      });
+      console.log(
+        `[volume_archive] ✅ Đã chốt tháng ${monthKey}: ${built.totalRows} dòng, ${Object.keys(built.agg).length} mã (mỗi shop: ${fetched
+          .map((e) => `${e.shopCode}=${e.rows.length}`)
+          .join(", ")}).`,
+      );
+    } catch (backfillError) {
+      console.warn(`[volume_archive] Lỗi backfill tháng ${monthKey} (sẽ thử lại ở lượt sau):`, backfillError.message);
+    }
+  }
+}
+// ── VOLUME SALES ARCHIVE END ──
+
 async function run() {
   if (!UPHARMA_USERNAME || !UPHARMA_PASSWORD) {
     console.error("Thiếu UPHARMA_USERNAME hoặc UPHARMA_PASSWORD");
@@ -831,7 +1062,7 @@ async function run() {
         }
 
         console.log(`[${resourceName}] DONE ${shop.ShopCode} (${effectiveArray.length} records, ${Math.round((Date.now() - startedAt) / 1000)}s)`);
-        return { shop, mappedArray: effectiveArray };
+        return { shop, mappedArray: effectiveArray, carriedPrevious };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.warn(`[${resourceName}] FAIL ${shop.ShopCode}: ${message}`);
@@ -843,15 +1074,28 @@ async function run() {
           const previousData = await readPreviousResourceData(db, shop.ShopCode, resourceName);
           if (Array.isArray(previousData) && previousData.length > 0) {
             allShopsData[resourceName][shop.ShopCode] = previousData;
-            return { shop, mappedArray: previousData };
+            return { shop, mappedArray: previousData, carriedPrevious: true };
           }
         }
-        return { shop, mappedArray: [] };
+        return { shop, mappedArray: [], carriedPrevious: false };
       }
     });
 
     for (const result of shopResults) {
       data.push(...result.mappedArray);
+    }
+
+    // Sales-volume monthly archive: snapshot the current month and backfill
+    // recently closed months into hidden_products/volume_sales_archive.
+    // Fully guarded — an archive failure never breaks the sync run.
+    if (resourceName === 'sales_report' && db) {
+      try {
+        await syncVolumeSalesArchive({ db, shops, loginData, shopResults, failedShops });
+      } catch (archiveError) {
+        console.warn(
+          `[volume_archive] Lỗi lưu trữ hàng sản lượng (bỏ qua): ${archiveError instanceof Error ? archiveError.message : String(archiveError)}`,
+        );
+      }
     }
 
     const resourceData = {
