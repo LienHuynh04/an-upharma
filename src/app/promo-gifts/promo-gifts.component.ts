@@ -2,6 +2,7 @@ import { CommonModule } from "@angular/common";
 import { Component, OnInit } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import * as XLSX from "xlsx";
+import { PROMO_SAMPLE_DATA } from "./promo-sample-data";
 
 /**
  * DEMO — Quản lí quà khuyến mãi.
@@ -39,6 +40,7 @@ interface PromoWorkbook {
 }
 
 const STORAGE_KEY = "upharma_promo_gifts_demo_v1";
+const CLEARED_KEY = "upharma_promo_gifts_demo_cleared";
 const SHEET_NAME = "DANH SÁCH CTKM";
 
 @Component({
@@ -47,12 +49,28 @@ const SHEET_NAME = "DANH SÁCH CTKM";
   imports: [CommonModule, FormsModule],
   template: `
     <div class="container-fluid py-3 promo-page">
+      <div class="promo-import-bar" *ngIf="importing" aria-hidden="true">
+        <div class="promo-import-bar-fill"></div>
+      </div>
       <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
         <h4 class="mb-0">🎁 Quản lí quà khuyến mãi</h4>
         <span class="badge bg-warning text-dark">DEMO</span>
         <div class="ms-auto d-flex gap-2">
-          <button type="button" class="btn btn-primary btn-sm" (click)="fileInput.click()">
-            ⬆ Import file Excel
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            [disabled]="importing"
+            (click)="fileInput.click()"
+          >
+            {{ importing ? "⏳ Đang import..." : "⬆ Import file Excel" }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline-success btn-sm"
+            *ngIf="data"
+            (click)="addProgram()"
+          >
+            ＋ Thêm chương trình
           </button>
           <button
             type="button"
@@ -78,7 +96,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
       <ng-container *ngIf="data; else emptyState">
         <div class="card mb-3">
           <div class="card-body py-3">
-            <div class="row g-2 small">
+            <div class="row g-2 small" [class.d-none]="editInfo">
               <div class="col-md-3">
                 <div class="text-secondary">Cửa hàng / Chi nhánh</div>
                 <div class="fw-semibold">{{ data.shop || "—" }}</div>
@@ -98,6 +116,30 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                   <span class="text-secondary fw-normal">({{ data.importedAt }})</span>
                 </div>
               </div>
+            </div>
+            <div class="mt-3" *ngIf="editInfo">
+              <div class="row g-2 small">
+                <div class="col-md-3">
+                  <label class="form-label mb-1">Cửa hàng / Chi nhánh</label>
+                  <input class="form-control form-control-sm" [ngModel]="data.shop" (ngModelChange)="setInfo('shop', $event)" />
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label mb-1">Kỳ áp dụng</label>
+                  <input class="form-control form-control-sm" [ngModel]="data.period" (ngModelChange)="setInfo('period', $event)" />
+                </div>
+                <div class="col-md-2">
+                  <label class="form-label mb-1">Người lập</label>
+                  <input class="form-control form-control-sm" [ngModel]="data.author" (ngModelChange)="setInfo('author', $event)" />
+                </div>
+                <div class="col-md-4 d-flex align-items-end">
+                  <button type="button" class="btn btn-success btn-sm" (click)="editInfo = false">✔ Xong</button>
+                </div>
+              </div>
+            </div>
+            <div class="mt-3" *ngIf="!editInfo">
+              <button type="button" class="btn btn-outline-primary btn-sm" (click)="editInfo = true">
+                ✏️ Sửa thông tin
+              </button>
             </div>
             <div class="d-flex flex-wrap gap-2 mt-3">
               <span class="badge bg-primary"> {{ stats.programs }} chương trình </span>
@@ -208,27 +250,62 @@ const SHEET_NAME = "DANH SÁCH CTKM";
           />
         </div>
 
-        <div class="card mb-3" *ngFor="let p of data.programs">
-          <div class="promo-program-head px-3 py-2">
-            <div class="fw-bold">{{ p.title }}</div>
-            <div class="small" *ngIf="p.name || p.time">
-              <span *ngIf="p.name"
-                >Tên CT: <b>{{ p.name }}</b></span
-              >
-              <span *ngIf="p.name && p.time"> · </span>
-              <span *ngIf="p.time"
-                >Thời gian: <b>{{ p.time }}</b></span
-              >
+        <div class="card mb-3" *ngFor="let p of data.programs; let pi = index">
+          <div
+            class="promo-program-head px-3 py-2 d-flex justify-content-between align-items-start gap-2"
+          >
+            <div>
+              <div class="fw-bold">{{ p.title }}</div>
+              <div class="small" *ngIf="p.name || p.time">
+                <span *ngIf="p.name"
+                  >Tên CT: <b>{{ p.name }}</b></span
+                >
+                <span *ngIf="p.name && p.time"> · </span>
+                <span *ngIf="p.time"
+                  >Thời gian: <b>{{ p.time }}</b></span
+                >
+              </div>
             </div>
+            <button
+              type="button"
+              class="btn btn-sm flex-shrink-0"
+              [class.btn-warning]="editingProgram !== pi"
+              [class.btn-success]="editingProgram === pi"
+              (click)="toggleEdit(pi)"
+            >
+              {{ editingProgram === pi ? "✔ Xong" : "✏️ Sửa" }}
+            </button>
           </div>
           <div class="card-body py-2">
             <div class="small fst-italic mb-2" *ngIf="p.thele">Thể lệ: {{ p.thele }}</div>
+
+            <div class="promo-edit-form mb-2" *ngIf="editingProgram === pi">
+              <div class="row g-2 small">
+                <div class="col-md-6">
+                  <label class="form-label mb-1">Tiêu đề khối</label>
+                  <input class="form-control form-control-sm" [ngModel]="p.title" (ngModelChange)="setProgramField(p, 'title', $event)" />
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label mb-1">Tên CT</label>
+                  <input class="form-control form-control-sm" [ngModel]="p.name" (ngModelChange)="setProgramField(p, 'name', $event)" />
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label mb-1">Thời gian</label>
+                  <input class="form-control form-control-sm" [ngModel]="p.time" (ngModelChange)="setProgramField(p, 'time', $event)" />
+                </div>
+                <div class="col-12">
+                  <label class="form-label mb-1">Thể lệ</label>
+                  <input class="form-control form-control-sm" [ngModel]="p.thele" (ngModelChange)="setProgramField(p, 'thele', $event)" />
+                </div>
+              </div>
+            </div>
 
             <div class="table-responsive" *ngIf="p.headers.length">
               <table class="table table-sm table-bordered align-middle mb-2 promo-table">
                 <thead>
                   <tr>
                     <th *ngFor="let h of p.headers">{{ h }}</th>
+                    <th *ngIf="editingProgram === pi" style="width: 44px"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -237,12 +314,30 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                     [class.promo-sub-row]="isBlank(row[0])"
                   >
                     <td *ngFor="let cell of row; let i = index">
-                      {{ fmtCell(p, i, cell) }}
+                      <input
+                        *ngIf="editingProgram === pi"
+                        class="form-control form-control-sm promo-cell-input"
+                        [ngModel]="cellText(cell)"
+                        (ngModelChange)="setCell(row, i, $event)"
+                      />
+                      <ng-container *ngIf="editingProgram !== pi">
+                        {{ fmtCell(p, i, cell) }}
+                      </ng-container>
+                    </td>
+                    <td *ngIf="editingProgram === pi" class="text-center">
+                      <button
+                        type="button"
+                        class="btn btn-outline-danger btn-sm py-0 px-1"
+                        title="Xoá dòng này"
+                        (click)="deleteRow(p, row)"
+                      >
+                        ✕
+                      </button>
                     </td>
                   </tr>
                   <tr *ngIf="visibleRows(p).length === 0">
                     <td
-                      [attr.colspan]="p.headers.length"
+                      [attr.colspan]="p.headers.length + (editingProgram === pi ? 1 : 0)"
                       class="text-center text-secondary py-3"
                     >
                       Không có dòng nào khớp từ khoá tìm kiếm.
@@ -252,9 +347,26 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                     <td *ngFor="let cell of p.totalsRow; let i = index">
                       {{ fmtCell(p, i, cell) }}
                     </td>
+                    <td *ngIf="editingProgram === pi"></td>
                   </tr>
                 </tbody>
               </table>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 mb-2" *ngIf="editingProgram === pi">
+              <button type="button" class="btn btn-outline-primary btn-sm" (click)="addRow(p)">
+                ＋ Thêm dòng
+              </button>
+              <button type="button" class="btn btn-outline-secondary btn-sm" (click)="addNote(p)">
+                ＋ Thêm lưu ý
+              </button>
+              <button
+                type="button"
+                class="btn btn-outline-danger btn-sm ms-auto"
+                (click)="deleteProgram(pi)"
+              >
+                🗑 Xoá chương trình này
+              </button>
             </div>
 
             <div class="d-flex flex-wrap gap-2 mb-1" *ngIf="programAccounting(p) > 0">
@@ -263,17 +375,33 @@ const SHEET_NAME = "DANH SÁCH CTKM";
               </span>
             </div>
             <div
-              *ngFor="let note of p.notes"
-              class="alert alert-warning py-1 px-2 small mb-1"
+              *ngFor="let note of p.notes; let ni = index"
+              class="alert alert-warning py-1 px-2 small mb-1 d-flex align-items-center gap-2"
             >
-              {{ note }}
+              <input
+                *ngIf="editingProgram === pi"
+                class="form-control form-control-sm"
+                [ngModel]="note"
+                (ngModelChange)="setNote(p, ni, $event)"
+              />
+              <span *ngIf="editingProgram !== pi">{{ note }}</span>
+              <button
+                *ngIf="editingProgram === pi"
+                type="button"
+                class="btn btn-outline-danger btn-sm py-0 px-1 flex-shrink-0"
+                title="Xoá lưu ý"
+                (click)="deleteNote(p, ni)"
+              >
+                ✕
+              </button>
             </div>
           </div>
         </div>
 
         <p class="text-secondary small">
           Bản demo: dữ liệu chỉ lưu trong trình duyệt này (localStorage), chưa đồng bộ
-          Firebase. Import file mới sẽ thay thế dữ liệu đang hiển thị.
+          Firebase. Mọi chỉnh sửa được tự lưu ngay vào trình duyệt; import file mới sẽ
+          thay thế dữ liệu đang hiển thị.
         </p>
       </ng-container>
 
@@ -288,8 +416,13 @@ const SHEET_NAME = "DANH SÁCH CTKM";
               dụng và toàn bộ các chương trình (quà theo bậc đơn, vòng quay, mua 1 tặng 1,
               combo, bốc thăm...) sẽ được hiển thị tại đây.
             </p>
-            <button type="button" class="btn btn-primary" (click)="fileInput.click()">
-              ⬆ Import file Excel
+            <button
+              type="button"
+              class="btn btn-primary"
+              [disabled]="importing"
+              (click)="fileInput.click()"
+            >
+              {{ importing ? "⏳ Đang import..." : "⬆ Import file Excel" }}
             </button>
           </div>
         </div>
@@ -319,6 +452,40 @@ const SHEET_NAME = "DANH SÁCH CTKM";
       .promo-sub-row td {
         border-top: none;
       }
+      .promo-import-bar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 4px;
+        z-index: 2100;
+        background: rgba(13, 110, 253, 0.18);
+        overflow: hidden;
+      }
+      .promo-import-bar-fill {
+        height: 100%;
+        width: 40%;
+        background: #0d6efd;
+        border-radius: 2px;
+        animation: promo-import-slide 1.1s ease-in-out infinite;
+      }
+      @keyframes promo-import-slide {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(280%);
+        }
+      }
+      .promo-cell-input {
+        min-width: 84px;
+      }
+      .promo-edit-form {
+        background: #fff8e1;
+        border: 1px dashed #e0a800;
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
       .promo-pos-panel {
         background: #f4f6fb;
         border-radius: 12px;
@@ -346,7 +513,12 @@ export class PromoGiftsComponent implements OnInit {
   data: PromoWorkbook | null = null;
   error = "";
   notice = "";
+  importing = false;
   query = "";
+
+  /** Chỉnh sửa: index chương trình đang sửa + cờ sửa thông tin đầu sheet. */
+  editingProgram: number | null = null;
+  editInfo = false;
 
   /** Giả lập giỏ hàng POS: tổng tiền đơn + phần tiền hàng hệ số 1 (HS1). */
   cartTotal = 369600;
@@ -359,6 +531,17 @@ export class PromoGiftsComponent implements OnInit {
       if (raw) this.data = JSON.parse(raw) as PromoWorkbook;
     } catch {
       this.data = null;
+    }
+    // Chưa có dữ liệu đã lưu (và người dùng chưa chủ động xoá) → nạp sẵn dữ
+    // liệu mẫu từ file CTKM của chủ shop để mở trang là test được ngay.
+    let cleared = false;
+    try {
+      cleared = localStorage.getItem(CLEARED_KEY) === "1";
+    } catch {
+      cleared = false;
+    }
+    if (!this.data && !cleared) {
+      this.data = JSON.parse(JSON.stringify(PROMO_SAMPLE_DATA)) as PromoWorkbook;
     }
   }
 
@@ -543,6 +726,10 @@ export class PromoGiftsComponent implements OnInit {
   }
 
   visibleRows(p: PromoProgram): unknown[][] {
+    // Đang sửa chương trình nào thì luôn hiện đủ dòng của nó (bỏ qua ô tìm kiếm)
+    if (this.data && this.editingProgram === this.data.programs.indexOf(p)) {
+      return p.rows;
+    }
     const q = this.query.trim().toLowerCase();
     if (!q) return p.rows;
     return p.rows.filter((row) =>
@@ -574,13 +761,125 @@ export class PromoGiftsComponent implements OnInit {
     return String(value);
   }
 
+  // ---------- Chỉnh sửa (tự lưu vào localStorage sau mỗi thay đổi) ----------
+
+  private persist(): void {
+    try {
+      if (this.data) localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  toggleEdit(i: number): void {
+    this.editingProgram = this.editingProgram === i ? null : i;
+  }
+
+  setInfo(field: "shop" | "period" | "author", value: string): void {
+    if (!this.data) return;
+    this.data[field] = value;
+    this.persist();
+  }
+
+  setProgramField(
+    p: PromoProgram,
+    field: "title" | "name" | "time" | "thele",
+    value: string,
+  ): void {
+    p[field] = value;
+    this.persist();
+  }
+
+  cellText(v: unknown): string {
+    return v == null ? "" : String(v);
+  }
+
+  /** Ô chỉ chứa số (kiểu VN: 150.000 hoặc 2,5) thì lưu dạng số, còn lại giữ chữ. */
+  setCell(row: unknown[], col: number, raw: string): void {
+    const t = (raw ?? "").trim();
+    if (t === "") {
+      row[col] = null;
+    } else if (/^[\d.,]+$/.test(t) && /\d/.test(t)) {
+      const n = Number(t.replace(/\./g, "").replace(",", "."));
+      row[col] = Number.isFinite(n) ? n : t;
+    } else {
+      row[col] = t;
+    }
+    this.persist();
+  }
+
+  addRow(p: PromoProgram): void {
+    p.rows.push(new Array(p.headers.length).fill(null));
+    this.persist();
+  }
+
+  deleteRow(p: PromoProgram, row: unknown[]): void {
+    const i = p.rows.indexOf(row);
+    if (i >= 0) p.rows.splice(i, 1);
+    this.persist();
+  }
+
+  addNote(p: PromoProgram): void {
+    p.notes.push("⚠ ");
+    this.persist();
+  }
+
+  setNote(p: PromoProgram, ni: number, value: string): void {
+    p.notes[ni] = value;
+    this.persist();
+  }
+
+  deleteNote(p: PromoProgram, ni: number): void {
+    p.notes.splice(ni, 1);
+    this.persist();
+  }
+
+  addProgram(): void {
+    if (!this.data) return;
+    const headers = [
+      "STT",
+      "Nội Dung",
+      "Giá Trị Đơn Từ (đ)",
+      "Hình Thức KM",
+      "Giá Trị KM (đ)",
+      "Mã Hàng",
+      "Tên Sản Phẩm",
+      "ĐVT",
+      "SL",
+      "Giá Set",
+      "Hạch Toán",
+    ];
+    this.data.programs.push({
+      title: `CHƯƠNG TRÌNH ${this.data.programs.length + 1}: CHƯƠNG TRÌNH MỚI`,
+      name: "",
+      time: "",
+      thele: "",
+      headers,
+      rows: [new Array(headers.length).fill(null)],
+      totalsRow: null,
+      notes: [],
+    });
+    this.editingProgram = this.data.programs.length - 1;
+    this.persist();
+  }
+
+  deleteProgram(i: number): void {
+    if (!this.data) return;
+    this.data.programs.splice(i, 1);
+    this.editingProgram = null;
+    this.persist();
+  }
+
   clearData(): void {
     this.data = null;
+    this.editingProgram = null;
+    this.editInfo = false;
     this.query = "";
     this.error = "";
     this.notice = "";
     try {
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.setItem(CLEARED_KEY, "1");
     } catch {
       /* ignore */
     }
@@ -593,14 +892,21 @@ export class PromoGiftsComponent implements OnInit {
     if (!file) return;
     this.error = "";
     this.notice = "";
+    this.importing = true;
     try {
+      // Nhường một nhịp để thanh loading kịp hiện trước khi đọc file (việc nặng)
+      await new Promise((r) => setTimeout(r, 60));
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: "array" });
-      const ws = wb.Sheets[SHEET_NAME];
-      if (!ws) {
-        this.error = `Không tìm thấy sheet "${SHEET_NAME}" trong file. Các sheet có trong file: ${wb.SheetNames.join(", ")}.`;
+      // Đọc metadata trước (rất nhẹ) để biết file có sheet cần lấy hay không,
+      // rồi CHỈ parse sheet DANH SÁCH CTKM — bỏ qua các sheet danh sách hàng
+      // nghìn dòng khiến việc import bị đứng máy như trước.
+      const meta = XLSX.read(buf, { type: "array", bookSheets: true });
+      if (!meta.SheetNames.includes(SHEET_NAME)) {
+        this.error = `Không tìm thấy sheet "${SHEET_NAME}" trong file. Các sheet có trong file: ${meta.SheetNames.join(", ")}.`;
         return;
       }
+      const wb = XLSX.read(buf, { type: "array", sheets: [SHEET_NAME] });
+      const ws = wb.Sheets[SHEET_NAME];
       const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, {
         header: 1,
         defval: null,
@@ -617,15 +923,20 @@ export class PromoGiftsComponent implements OnInit {
         timeZone: "Asia/Ho_Chi_Minh",
       });
       this.data = parsed;
+      this.editingProgram = null;
+      this.editInfo = false;
       this.query = "";
       this.notice = `Đã import ${parsed.programs.length} chương trình từ sheet "${SHEET_NAME}".`;
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+        localStorage.removeItem(CLEARED_KEY);
       } catch {
         /* dữ liệu vẫn hiển thị trong phiên này dù không lưu được */
       }
     } catch (e) {
       this.error = `Không đọc được file Excel: ${e instanceof Error ? e.message : e}`;
+    } finally {
+      this.importing = false;
     }
   }
 }
