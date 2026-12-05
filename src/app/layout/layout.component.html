@@ -204,6 +204,13 @@
                   >Quà khuyến mãi</a
                 >
                 <a
+                  class="dropdown-item"
+                  routerLink="/pos"
+                  routerLinkActive="active"
+                  (click)="closeSidebar(); openMenuId = null"
+                  >POS bán hàng (test)</a
+                >
+                <a
                   class="dropdown-item fw-bold text-danger"
                   routerLink="/goi-y-chuyen-hang"
                   routerLinkActive="active"
