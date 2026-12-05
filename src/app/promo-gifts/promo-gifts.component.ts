@@ -82,14 +82,6 @@ const SHEET_NAME = "DANH SÁCH CTKM";
           </button>
           <button
             type="button"
-            class="btn btn-outline-success btn-sm"
-            *ngIf="data"
-            (click)="addProgram()"
-          >
-            ＋ Thêm chương trình
-          </button>
-          <button
-            type="button"
             class="btn btn-outline-danger btn-sm"
             *ngIf="data"
             (click)="clearData()"
@@ -380,6 +372,13 @@ const SHEET_NAME = "DANH SÁCH CTKM";
             <div class="d-flex gap-1 flex-shrink-0">
               <button
                 type="button"
+                class="btn btn-outline-light btn-sm"
+                (click)="toggleCollapse(p)"
+              >
+                {{ isCollapsed(p) ? "▸ Mở bảng" : "▾ Thu gọn" }}
+              </button>
+              <button
+                type="button"
                 class="btn btn-sm"
                 [class.btn-danger]="p.outOfStock"
                 [class.btn-outline-light]="!p.outOfStock"
@@ -398,7 +397,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
               </button>
             </div>
           </div>
-          <div class="card-body py-2">
+          <div class="card-body py-2" *ngIf="!isCollapsed(p)">
             <div class="small fst-italic mb-2" *ngIf="p.thele">Thể lệ: {{ p.thele }}</div>
 
             <div class="promo-edit-form mb-2" *ngIf="editingProgram === pi">
@@ -949,6 +948,8 @@ export class PromoGiftsComponent implements OnInit {
   editInfo = false;
   /** Dòng quà đang được sửa tại chỗ (chỉ một dòng tại một thời điểm). */
   editingRow: unknown[] | null = null;
+  /** Các chương trình đang thu gọn bảng (chỉ còn hiện phần đầu thẻ). */
+  collapsedPrograms = new Set<PromoProgram>();
 
   /** Giả lập giỏ hàng POS: tổng tiền đơn + phần tiền hàng hệ số 1 (HS1). */
   // Kết quả lọc giỏ hàng được TÍNH SẴN mỗi khi dữ liệu/giỏ thay đổi và lưu
@@ -1536,6 +1537,18 @@ export class PromoGiftsComponent implements OnInit {
   }
 
   /** Đánh dấu / mở lại trạng thái hết quà của một chương trình. */
+  isCollapsed(p: PromoProgram): boolean {
+    return this.collapsedPrograms.has(p);
+  }
+
+  toggleCollapse(p: PromoProgram): void {
+    if (this.collapsedPrograms.has(p)) {
+      this.collapsedPrograms.delete(p);
+    } else {
+      this.collapsedPrograms.add(p);
+    }
+  }
+
   toggleOutOfStock(p: PromoProgram): void {
     p.outOfStock = !p.outOfStock;
     this.editingProgram = null;
@@ -1629,36 +1642,6 @@ export class PromoGiftsComponent implements OnInit {
     this.persist();
   }
 
-  addProgram(): void {
-    if (!this.data) return;
-    const headers = [
-      "STT",
-      "Nội Dung",
-      "Giá Trị Đơn Từ (đ)",
-      "Hình Thức KM",
-      "Giá Trị KM (đ)",
-      "Mã Hàng",
-      "Tên Sản Phẩm",
-      "ĐVT",
-      "SL",
-      "Giá Set",
-      "Hạch Toán",
-    ];
-    this.data.programs.push({
-      title: `CHƯƠNG TRÌNH ${this.data.programs.length + 1}: CHƯƠNG TRÌNH MỚI`,
-      name: "",
-      time: "",
-      thele: "",
-      headers,
-      rows: [new Array(headers.length).fill(null)],
-      totalsRow: null,
-      notes: [],
-      periods: [],
-      rowMeta: [{}],
-    });
-    this.editingProgram = this.data.programs.length - 1;
-    this.persist();
-  }
 
   deleteProgram(i: number): void {
     if (!this.data) return;
