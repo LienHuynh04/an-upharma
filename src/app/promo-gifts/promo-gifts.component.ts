@@ -958,19 +958,29 @@ const SHEET_NAME = "DANH SÁCH CTKM";
         padding: 10px 12px;
       }
       .promo-pos-panel {
-        background: var(--bs-tertiary-bg);
+        background: #f4f6fb;
+        border: 1px solid #dee2e6;
         border-radius: 12px;
         padding: 12px 14px;
         max-height: 430px;
         overflow-y: auto;
       }
+      :host-context([data-bs-theme="dark"]) .promo-pos-panel {
+        background: #131f38;
+        border-color: rgba(255, 255, 255, 0.16);
+      }
       .promo-pos-item {
-        background: var(--bs-body-bg);
-        border: 1px solid var(--bs-border-color);
+        background: #fff;
+        border: 1px solid #dee2e6;
         border-radius: 10px;
         padding: 8px 12px;
         margin-bottom: 8px;
         box-shadow: 0 1px 2px rgba(13, 23, 45, 0.08);
+      }
+      :host-context([data-bs-theme="dark"]) .promo-pos-item {
+        background: #1c2c4b;
+        border-color: rgba(255, 255, 255, 0.14);
+        box-shadow: none;
       }
       .promo-pay-btn {
         font-weight: 700;
