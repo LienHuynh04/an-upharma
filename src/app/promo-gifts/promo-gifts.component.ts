@@ -30,11 +30,20 @@ interface PromoProgram {
   /** Lịch áp dụng: các khoảng ngày [from, to] dạng ISO yyyy-mm-dd, đọc từ cột
    *  Thời gian của file (một chương trình có thể chạy nhiều đợt rời nhau). */
   periods: { from: string; to: string }[];
+  /** Thông tin riêng theo TỪNG DÒNG quà, song song với rows (cùng index):
+   *  hết quà riêng của món đó + khoảng ngày áp dụng riêng của món đó. */
+  rowMeta: PromoRowMeta[];
   /** Đánh dấu tay: chương trình đã hết quà (kho quà nằm ngoài file Excel). */
   outOfStock?: boolean;
 }
 
 type PromoStatus = "active" | "upcoming" | "expired" | "out";
+
+interface PromoRowMeta {
+  out?: boolean;
+  from?: string;
+  to?: string;
+}
 
 interface PromoWorkbook {
   fileName: string;
@@ -308,7 +317,6 @@ const SHEET_NAME = "DANH SÁCH CTKM";
         <div
           class="card mb-3"
           *ngFor="let p of data.programs; let pi = index"
-          [class.promo-program-done]="programStatuses[pi] === 'expired' || programStatuses[pi] === 'out'"
         >
           <div
             class="promo-program-head px-3 py-2 d-flex justify-content-between align-items-start gap-2"
@@ -426,26 +434,84 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                 <thead>
                   <tr>
                     <th *ngFor="let h of p.headers">{{ h }}</th>
-                    <th *ngIf="editingProgram === pi" style="width: 44px"></th>
+                    <th style="min-width: 128px">Ngày áp dụng</th>
+                    <th style="width: 124px">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr
                     *ngFor="let row of visibleRows(p)"
                     [class.promo-sub-row]="isBlank(row[0])"
+                    [class.promo-row-out]="isRowOut(p, row)"
                   >
                     <td *ngFor="let cell of row; let i = index">
                       <input
-                        *ngIf="editingProgram === pi"
+                        *ngIf="isRowEditing(row)"
                         class="form-control form-control-sm promo-cell-input"
                         [ngModel]="cellText(cell)"
                         (ngModelChange)="setCell(row, i, $event)"
                       />
-                      <ng-container *ngIf="editingProgram !== pi">
+                      <ng-container *ngIf="!isRowEditing(row)">
                         {{ fmtCell(p, i, cell) }}
                       </ng-container>
                     </td>
-                    <td *ngIf="editingProgram === pi" class="text-center">
+                    <td>
+                      <ng-container *ngIf="!isRowEditing(row)">
+                        <span
+                          class="badge bg-light text-dark border"
+                          *ngIf="rowDateLabel(p, row) as dl; else allDays"
+                        >
+                          📅 {{ dl }}
+                        </span>
+                        <ng-template #allDays>
+                          <span class="text-secondary small">Mọi ngày</span>
+                        </ng-template>
+                        <div *ngIf="isRowOut(p, row)">
+                          <span class="badge bg-danger mt-1">📦 Hết quà</span>
+                        </div>
+                      </ng-container>
+                      <ng-container *ngIf="isRowEditing(row)">
+                        <input
+                          type="date"
+                          class="form-control form-control-sm mb-1"
+                          title="Áp dụng từ ngày"
+                          [ngModel]="metaOf(p, row).from || ''"
+                          (ngModelChange)="setRowDate(p, row, 'from', $event)"
+                        />
+                        <input
+                          type="date"
+                          class="form-control form-control-sm"
+                          title="Áp dụng đến ngày"
+                          [ngModel]="metaOf(p, row).to || ''"
+                          (ngModelChange)="setRowDate(p, row, 'to', $event)"
+                        />
+                      </ng-container>
+                    </td>
+                    <td class="text-center text-nowrap">
+                      <button
+                        type="button"
+                        class="btn btn-sm py-0 px-1 me-1"
+                        [class.btn-success]="isRowEditing(row)"
+                        [class.btn-outline-primary]="!isRowEditing(row)"
+                        [title]="isRowEditing(row) ? 'Xong' : 'Sửa dòng này'"
+                        (click)="toggleRowEdit(row)"
+                      >
+                        {{ isRowEditing(row) ? "✔" : "✏️" }}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm py-0 px-1 me-1"
+                        [class.btn-danger]="isRowOut(p, row)"
+                        [class.btn-outline-secondary]="!isRowOut(p, row)"
+                        [title]="
+                          isRowOut(p, row)
+                            ? 'Mở lại món này'
+                            : 'Đánh dấu món này đã hết quà'
+                        "
+                        (click)="toggleRowOut(p, row)"
+                      >
+                        📦
+                      </button>
                       <button
                         type="button"
                         class="btn btn-outline-danger btn-sm py-0 px-1"
@@ -458,7 +524,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                   </tr>
                   <tr *ngIf="visibleRows(p).length === 0">
                     <td
-                      [attr.colspan]="p.headers.length + (editingProgram === pi ? 1 : 0)"
+                      [attr.colspan]="p.headers.length + 2"
                       class="text-center text-secondary py-3"
                     >
                       Không có dòng nào khớp từ khoá tìm kiếm.
@@ -468,16 +534,20 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                     <td *ngFor="let cell of p.totalsRow; let i = index">
                       {{ fmtCell(p, i, cell) }}
                     </td>
-                    <td *ngIf="editingProgram === pi"></td>
+                    <td></td>
+                    <td></td>
                   </tr>
                 </tbody>
               </table>
             </div>
 
-            <div class="d-flex flex-wrap gap-2 mb-2" *ngIf="editingProgram === pi">
+            <div class="mb-2">
               <button type="button" class="btn btn-outline-primary btn-sm" (click)="addRow(p)">
                 ＋ Thêm dòng
               </button>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 mb-2" *ngIf="editingProgram === pi">
               <button type="button" class="btn btn-outline-secondary btn-sm" (click)="addNote(p)">
                 ＋ Thêm lưu ý
               </button>
@@ -754,8 +824,8 @@ const SHEET_NAME = "DANH SÁCH CTKM";
       .promo-review-card {
         width: min(1060px, 96vw);
       }
-      .promo-program-done {
-        opacity: 0.55;
+      .promo-row-out td {
+        background: rgba(214, 57, 57, 0.07);
       }
       .promo-edit-form {
         background: #fff8e1;
@@ -822,6 +892,8 @@ export class PromoGiftsComponent implements OnInit {
   /** Chỉnh sửa: index chương trình đang sửa + cờ sửa thông tin đầu sheet. */
   editingProgram: number | null = null;
   editInfo = false;
+  /** Dòng quà đang được sửa tại chỗ (chỉ một dòng tại một thời điểm). */
+  editingRow: unknown[] | null = null;
 
   /** Giả lập giỏ hàng POS: tổng tiền đơn + phần tiền hàng hệ số 1 (HS1). */
   // Kết quả lọc giỏ hàng được TÍNH SẴN mỗi khi dữ liệu/giỏ thay đổi và lưu
@@ -1030,7 +1102,7 @@ export class PromoGiftsComponent implements OnInit {
   /** Gom các dòng của một chương trình thành từng bậc (STT / ngưỡng tiền). */
   private tiersOf(p: PromoProgram): {
     threshold: number;
-    lines: { form: string; code: string; name: string; unit: string }[];
+    lines: { form: string; code: string; name: string; unit: string; row: unknown[] }[];
   }[] {
     const tCol = this.thresholdCol(p);
     const formCol = this.colByHeader(p, /hình thức/i);
@@ -1039,7 +1111,7 @@ export class PromoGiftsComponent implements OnInit {
     const unitCol = this.colByHeader(p, /đvt/i);
     const tiers: {
       threshold: number;
-      lines: { form: string; code: string; name: string; unit: string }[];
+      lines: { form: string; code: string; name: string; unit: string; row: unknown[] }[];
     }[] = [];
     let cur: (typeof tiers)[number] | null = null;
     for (const row of p.rows) {
@@ -1054,6 +1126,7 @@ export class PromoGiftsComponent implements OnInit {
         code: String(row[codeCol] ?? "").trim(),
         name: String(row[nameCol] ?? "").trim(),
         unit: String(row[unitCol] ?? "").trim(),
+        row,
       });
     }
     return tiers;
@@ -1202,6 +1275,7 @@ export class PromoGiftsComponent implements OnInit {
       for (const tier of this.tiersOf(p)) {
         if (tier.threshold > amount) continue;
         for (const line of tier.lines) {
+          if (!this.rowCountsOn(p, line.row)) continue;
           if (/voucher/i.test(line.form)) continue;
           const codes = line.code
             .split(",")
@@ -1234,6 +1308,7 @@ export class PromoGiftsComponent implements OnInit {
       for (const tier of this.tiersOf(p)) {
         if (tier.threshold > amount) continue;
         for (const line of tier.lines) {
+          if (!this.rowCountsOn(p, line.row)) continue;
           if (/voucher/i.test(line.form)) {
             out.push({
               name: line.name || line.code,
@@ -1298,6 +1373,63 @@ export class PromoGiftsComponent implements OnInit {
     return String(value);
   }
 
+  // ---------- Theo từng dòng quà: hết quà riêng + ngày áp dụng riêng ----------
+
+  /** Meta của một dòng (tạo mới nếu chưa có). */
+  metaOf(p: PromoProgram, row: unknown[]): PromoRowMeta {
+    const i = p.rows.indexOf(row);
+    if (i < 0) return {};
+    if (!Array.isArray(p.rowMeta)) p.rowMeta = [];
+    if (!p.rowMeta[i]) p.rowMeta[i] = {};
+    return p.rowMeta[i];
+  }
+
+  isRowOut(p: PromoProgram, row: unknown[]): boolean {
+    return !!this.metaOf(p, row).out;
+  }
+
+  toggleRowOut(p: PromoProgram, row: unknown[]): void {
+    const meta = this.metaOf(p, row);
+    meta.out = !meta.out;
+    this.persist();
+  }
+
+  isRowEditing(row: unknown[]): boolean {
+    return this.editingRow === row;
+  }
+
+  toggleRowEdit(row: unknown[]): void {
+    this.editingRow = this.editingRow === row ? null : row;
+  }
+
+  /** Nhãn khoảng ngày riêng của dòng, "" nếu áp dụng mọi ngày. */
+  rowDateLabel(p: PromoProgram, row: unknown[]): string {
+    const meta = this.metaOf(p, row);
+    if (meta.from && meta.to) return `${this.fmtDateVN(meta.from)} – ${this.fmtDateVN(meta.to)}`;
+    if (meta.from) return `Từ ${this.fmtDateVN(meta.from)}`;
+    if (meta.to) return `Đến ${this.fmtDateVN(meta.to)}`;
+    return "";
+  }
+
+  setRowDate(
+    p: PromoProgram,
+    row: unknown[],
+    field: "from" | "to",
+    value: string,
+  ): void {
+    this.metaOf(p, row)[field] = value || undefined;
+    this.persist();
+  }
+
+  /** Dòng quà có được tính ở POS vào ngày đang xem không (hết quà / ngoài lịch riêng thì không). */
+  private rowCountsOn(p: PromoProgram, row: unknown[]): boolean {
+    const meta = this.metaOf(p, row);
+    if (meta.out) return false;
+    if (meta.from && this.viewDate < meta.from) return false;
+    if (meta.to && this.viewDate > meta.to) return false;
+    return true;
+  }
+
   // ---------- Chỉnh sửa (tự lưu vào localStorage sau mỗi thay đổi) ----------
 
   private persist(): void {
@@ -1315,6 +1447,7 @@ export class PromoGiftsComponent implements OnInit {
   toggleOutOfStock(p: PromoProgram): void {
     p.outOfStock = !p.outOfStock;
     this.editingProgram = null;
+    this.editingRow = null;
     this.persist();
   }
 
@@ -1374,12 +1507,18 @@ export class PromoGiftsComponent implements OnInit {
 
   addRow(p: PromoProgram): void {
     p.rows.push(new Array(p.headers.length).fill(null));
+    if (!Array.isArray(p.rowMeta)) p.rowMeta = [];
+    p.rowMeta.push({});
     this.persist();
   }
 
   deleteRow(p: PromoProgram, row: unknown[]): void {
     const i = p.rows.indexOf(row);
-    if (i >= 0) p.rows.splice(i, 1);
+    if (i >= 0) {
+      p.rows.splice(i, 1);
+      if (Array.isArray(p.rowMeta)) p.rowMeta.splice(i, 1);
+    }
+    if (this.editingRow === row) this.editingRow = null;
     this.persist();
   }
 
@@ -1423,6 +1562,7 @@ export class PromoGiftsComponent implements OnInit {
       totalsRow: null,
       notes: [],
       periods: [],
+      rowMeta: [{}],
     });
     this.editingProgram = this.data.programs.length - 1;
     this.persist();
@@ -1674,6 +1814,8 @@ function normalizeBook(book: PromoWorkbook): PromoWorkbook {
     if (!Array.isArray(p.periods)) {
       p.periods = parseDateRanges(p.time, context);
     }
+    if (!Array.isArray(p.rowMeta)) p.rowMeta = [];
+    p.rowMeta = p.rows.map((_, i) => p.rowMeta[i] ?? {});
   }
   return book;
 }
@@ -1716,6 +1858,7 @@ function parsePromoSheet(rows: unknown[][]): PromoWorkbook {
         totalsRow: null,
         notes: [],
         periods: [],
+        rowMeta: [],
       };
       book.programs.push(current);
       continue;
@@ -1757,6 +1900,7 @@ function parsePromoSheet(rows: unknown[][]): PromoWorkbook {
   const context = parseDateRanges(book.period);
   for (const p of book.programs) {
     p.periods = parseDateRanges(p.time, context);
+    p.rowMeta = p.rows.map((_, i) => p.rowMeta[i] ?? {});
   }
   return book;
 }

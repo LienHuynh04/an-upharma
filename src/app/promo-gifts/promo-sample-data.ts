@@ -211,6 +211,21 @@ export const PROMO_SAMPLE_DATA = {
      "from": "2026-12-24",
      "to": "2027-01-03"
     }
+   ],
+   "rowMeta": [
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {}
    ]
   },
   {
@@ -503,6 +518,25 @@ export const PROMO_SAMPLE_DATA = {
      "from": "2026-12-24",
      "to": "2027-01-03"
     }
+   ],
+   "rowMeta": [
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {}
    ]
   },
   {
@@ -537,6 +571,9 @@ export const PROMO_SAMPLE_DATA = {
      "from": "2026-12-13",
      "to": "2026-12-23"
     }
+   ],
+   "rowMeta": [
+    {}
    ]
   },
   {
@@ -637,7 +674,18 @@ export const PROMO_SAMPLE_DATA = {
    "notes": [
     "⚠ Tổng xác suất phải bằng đúng 100%. Mỗi lượt quay chỉ trúng 1 phần thưởng."
    ],
-   "periods": []
+   "periods": [],
+   "rowMeta": [
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {}
+   ]
   },
   {
    "title": "CHƯƠNG TRÌNH 5: MUA 1 TẶNG 1",
@@ -730,7 +778,16 @@ export const PROMO_SAMPLE_DATA = {
    "notes": [
     "⚠ Mỗi SP mua chỉ được tặng 1 SP. Ghi rõ số lượng mua tối thiểu nếu có."
    ],
-   "periods": []
+   "periods": [],
+   "rowMeta": [
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {}
+   ]
   },
   {
    "title": "CHƯƠNG TRÌNH 6: MUA COMBO TẶNG QUÀ",
@@ -831,7 +888,16 @@ export const PROMO_SAMPLE_DATA = {
    "notes": [
     "⚠ Phải mua đủ SP A và SP B mới được nhận quà C. Ghi rõ số lượng từng SP cần mua."
    ],
-   "periods": []
+   "periods": [],
+   "rowMeta": [
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {}
+   ]
   },
   {
    "title": "CHƯƠNG TRÌNH 4: BỐC THĂM MAY MẮN",
@@ -947,6 +1013,17 @@ export const PROMO_SAMPLE_DATA = {
      "from": "2026-12-13",
      "to": "2026-12-23"
     }
+   ],
+   "rowMeta": [
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {}
    ]
   }
  ]
