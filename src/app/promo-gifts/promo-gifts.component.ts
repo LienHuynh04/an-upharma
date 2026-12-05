@@ -18,7 +18,7 @@ import { PROMO_SAMPLE_DATA } from "./promo-sample-data";
  * nối Firebase.
  */
 
-interface PromoProgram {
+export interface PromoProgram {
   title: string;
   name: string;
   time: string;
@@ -54,7 +54,7 @@ interface PromoRowMeta {
   to?: string;
 }
 
-interface PromoWorkbook {
+export interface PromoWorkbook {
   fileName: string;
   importedAt: string;
   shop: string;
@@ -2025,7 +2025,7 @@ function isoDate(d: string, m: string, y: string): string {
  * chạy sang năm sau) — ưu tiên cách hiểu TRÙNG với khoảng ngữ cảnh (kỳ áp
  * dụng chung của file) nếu có, không có ngữ cảnh thì hiểu theo mùa.
  */
-function parseDateRanges(
+export function parseDateRanges(
   text: string,
   context?: { from: string; to: string }[],
 ): { from: string; to: string }[] {

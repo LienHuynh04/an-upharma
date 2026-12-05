@@ -145,6 +145,11 @@ const routes: Routes = [
         title: "UPHARMA - Quà khuyến mãi",
       },
       {
+        path: "pos",
+        loadComponent: () => import("./app/pos/pos.component").then((m) => m.PosComponent),
+        title: "UPHARMA - POS bán hàng",
+      },
+      {
         path: "goi-y-chuyen-hang",
         loadComponent: () => import("./app/transfer-suggestions/transfer-suggestions.component").then((m) => m.TransferSuggestionsComponent),
         title: "UPHARMA - Gợi ý chuyển hàng",
