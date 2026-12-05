@@ -304,14 +304,44 @@ const SHEET_NAME = "DANH SÁCH CTKM";
           </div>
         </div>
 
-        <div class="input-group mb-3" style="max-width: 460px">
-          <span class="input-group-text">🔎</span>
-          <input
-            type="text"
-            class="form-control"
-            placeholder="Tìm theo mã hàng, tên sản phẩm, nội dung..."
-            [(ngModel)]="query"
-          />
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+          <div class="input-group" style="max-width: 420px">
+            <span class="input-group-text">🔎</span>
+            <input
+              type="text"
+              class="form-control"
+              placeholder="Tìm theo mã hàng, tên sản phẩm, nội dung..."
+              [(ngModel)]="query"
+            />
+          </div>
+          <div class="d-flex align-items-center gap-1">
+            <span class="small fw-semibold">Lọc quà theo khoảng ngày:</span>
+            <input
+              id="promoFilterFrom"
+              type="date"
+              class="form-control form-control-sm"
+              style="width: 150px"
+              [ngModel]="filterFrom"
+              (ngModelChange)="filterFrom = $event"
+            />
+            <span>→</span>
+            <input
+              id="promoFilterTo"
+              type="date"
+              class="form-control form-control-sm"
+              style="width: 150px"
+              [ngModel]="filterTo"
+              (ngModelChange)="filterTo = $event"
+            />
+            <button
+              type="button"
+              class="btn btn-outline-secondary btn-sm"
+              *ngIf="filterFrom || filterTo"
+              (click)="filterFrom = ''; filterTo = ''"
+            >
+              ✕ Xoá lọc
+            </button>
+          </div>
         </div>
 
         <div
@@ -429,11 +459,16 @@ const SHEET_NAME = "DANH SÁCH CTKM";
               </div>
             </div>
 
-            <div class="table-responsive" *ngIf="p.headers.length">
+            <div class="alert alert-secondary py-2 small mb-2" *ngIf="p.outOfStock">
+              📦 Chương trình đã hết quà — các dòng quà đang được ẩn. Bấm
+              <strong>↩ Mở lại</strong> ở đầu thẻ để hiển thị lại.
+            </div>
+
+            <div class="table-responsive" *ngIf="p.headers.length && !p.outOfStock">
               <table class="table table-sm table-bordered align-middle mb-2 promo-table">
                 <thead>
                   <tr>
-                    <th *ngFor="let h of p.headers">{{ h }}</th>
+                    <th *ngFor="let h of p.headers" [style.width]="colWidth(h)">{{ h }}</th>
                     <th style="min-width: 128px">Ngày áp dụng</th>
                     <th style="width: 124px">Action</th>
                   </tr>
@@ -527,10 +562,10 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                       [attr.colspan]="p.headers.length + 2"
                       class="text-center text-secondary py-3"
                     >
-                      Không có dòng nào khớp từ khoá tìm kiếm.
+                      Không có dòng nào khớp bộ lọc.
                     </td>
                   </tr>
-                  <tr *ngIf="p.totalsRow && !query" class="table-warning fw-bold">
+                  <tr *ngIf="p.totalsRow && !query && !filterFrom && !filterTo" class="table-warning fw-bold">
                     <td *ngFor="let cell of p.totalsRow; let i = index">
                       {{ fmtCell(p, i, cell) }}
                     </td>
@@ -541,7 +576,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
               </table>
             </div>
 
-            <div class="mb-2">
+            <div class="mb-2" *ngIf="!p.outOfStock">
               <button type="button" class="btn btn-outline-primary btn-sm" (click)="addRow(p)">
                 ＋ Thêm dòng
               </button>
@@ -724,7 +759,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                 <table class="table table-sm table-bordered align-middle mb-1 promo-table">
                   <thead>
                     <tr>
-                      <th *ngFor="let h of p.headers">{{ h }}</th>
+                      <th *ngFor="let h of p.headers" [style.width]="colWidth(h)">{{ h }}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -827,6 +862,21 @@ const SHEET_NAME = "DANH SÁCH CTKM";
       .promo-row-out td {
         background: rgba(214, 57, 57, 0.07);
       }
+      .promo-table {
+        table-layout: fixed;
+      }
+      .promo-table td {
+        overflow-wrap: break-word;
+      }
+      /* CSS toàn cục của app ép chữ badge thành màu xám — trên nền xanh/đỏ
+         thì không đọc được ở cả theme sáng lẫn tối. Ép lại chữ trắng cho các
+         badge nền đậm của trang này. */
+      .badge.bg-success,
+      .badge.bg-primary,
+      .badge.bg-danger,
+      .badge.bg-secondary {
+        color: #fff !important;
+      }
       .promo-edit-form {
         background: #fff8e1;
         border: 1px dashed #e0a800;
@@ -862,6 +912,9 @@ export class PromoGiftsComponent implements OnInit {
   notice = "";
   importing = false;
   query = "";
+  /** Lọc các dòng quà theo khoảng ngày (rỗng = không lọc). */
+  filterFrom = "";
+  filterTo = "";
 
   /** Quản lí theo nhà: danh sách shop của tài khoản + dữ liệu riêng từng shop. */
   shops: { code: string; label: string }[] = [];
@@ -1337,16 +1390,53 @@ export class PromoGiftsComponent implements OnInit {
     return best;
   }
 
+  /** Bề rộng gợi ý cho các cột hẹp quen thuộc (ĐVT, SL, Giá Set...) để bảng
+   *  không bị kéo giãn quá mức trên màn hình rộng. */
+  colWidth(h: string): string {
+    const t = (h || "").trim().toLowerCase();
+    if (t === "stt") return "52px";
+    if (t === "đvt") return "62px";
+    if (t === "sl" || t === "sl tặng" || t === "sl quà") return "52px";
+    if (/giá set/.test(t)) return "104px";
+    if (/hạch toán|thành tiền/.test(t)) return "112px";
+    if (/giá trị km/.test(t)) return "104px";
+    if (/xác suất/.test(t)) return "88px";
+    if (/giá trị.*từ/.test(t)) return "128px";
+    return "";
+  }
+
   visibleRows(p: PromoProgram): unknown[][] {
-    // Đang sửa chương trình nào thì luôn hiện đủ dòng của nó (bỏ qua ô tìm kiếm)
+    // Đang sửa chương trình nào thì luôn hiện đủ dòng của nó (bỏ qua bộ lọc)
     if (this.data && this.editingProgram === this.data.programs.indexOf(p)) {
       return p.rows;
     }
+    let rows = p.rows;
     const q = this.query.trim().toLowerCase();
-    if (!q) return p.rows;
-    return p.rows.filter((row) =>
-      row.some((c) => c != null && String(c).toLowerCase().includes(q)),
-    );
+    if (q) {
+      rows = rows.filter((row) =>
+        row.some((c) => c != null && String(c).toLowerCase().includes(q)),
+      );
+    }
+    if (this.filterFrom || this.filterTo) {
+      rows = rows.filter((row) => this.rowIntersectsFilter(p, row));
+    }
+    return rows;
+  }
+
+  /** Dòng quà có lịch áp dụng giao với khoảng ngày đang lọc không. Dòng có
+   *  lịch riêng thì xét lịch riêng; không có thì xét lịch của chương trình. */
+  private rowIntersectsFilter(p: PromoProgram, row: unknown[]): boolean {
+    const from = this.filterFrom || "0000-01-01";
+    const to = this.filterTo || "9999-12-31";
+    const meta = this.metaOf(p, row);
+    if (meta.from || meta.to) {
+      const rf = meta.from || "0000-01-01";
+      const rt = meta.to || "9999-12-31";
+      return rf <= to && rt >= from;
+    }
+    const ranges = this.effectivePeriods(p);
+    if (!ranges.length) return true;
+    return ranges.some((r) => r.from <= to && r.to >= from);
   }
 
   isBlank(v: unknown): boolean {
