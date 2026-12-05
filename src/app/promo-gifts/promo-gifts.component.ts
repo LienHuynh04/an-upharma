@@ -344,6 +344,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
         >
           <div
             class="promo-program-head px-3 py-2 d-flex justify-content-between align-items-center gap-2"
+            [class.promo-head-open]="!isCollapsed(p)"
           >
             <button
               type="button"
@@ -524,20 +525,20 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                     <td class="text-center text-nowrap">
                       <button
                         type="button"
-                        class="btn btn-sm py-0 px-1 me-1"
+                        class="btn btn-sm promo-act me-1"
                         [class.btn-success]="isRowEditing(row)"
                         [class.btn-outline-primary]="!isRowEditing(row)"
-                        [title]="isRowEditing(row) ? 'Xong' : 'Sửa dòng này'"
+                        [attr.data-tip]="isRowEditing(row) ? 'Xong' : 'Sửa dòng này'"
                         (click)="toggleRowEdit(row)"
                       >
                         {{ isRowEditing(row) ? "✔" : "✏️" }}
                       </button>
                       <button
                         type="button"
-                        class="btn btn-sm py-0 px-1 me-1"
+                        class="btn btn-sm promo-act me-1"
                         [class.btn-danger]="isRowOut(p, row)"
                         [class.btn-outline-secondary]="!isRowOut(p, row)"
-                        [title]="
+                        [attr.data-tip]="
                           isRowOut(p, row)
                             ? 'Mở lại món này'
                             : 'Đánh dấu món này đã hết quà'
@@ -548,8 +549,8 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                       </button>
                       <button
                         type="button"
-                        class="btn btn-outline-danger btn-sm py-0 px-1"
-                        title="Xoá dòng này"
+                        class="btn btn-outline-danger btn-sm promo-act"
+                        data-tip="Xoá dòng này"
                         (click)="deleteRow(p, row)"
                       >
                         ✕
@@ -808,6 +809,16 @@ const SHEET_NAME = "DANH SÁCH CTKM";
         background: linear-gradient(90deg, #0d172d, #1f355a);
         color: #fff;
         border-radius: 0.375rem 0.375rem 0 0;
+        transition: filter 0.15s ease, background 0.15s ease;
+      }
+      /* Hover vào đầu panel thì sáng lên; panel đang mở thì nền khác hẳn
+         + gạch vàng bên dưới để biết mình đang ở panel nào. */
+      .promo-program-head:hover {
+        filter: brightness(1.4);
+      }
+      .promo-program-head.promo-head-open {
+        background: linear-gradient(90deg, #1d3a6b, #2f5aa0);
+        box-shadow: inset 0 -3px 0 #ffc107;
       }
       .promo-program-head .small {
         color: rgba(255, 255, 255, 0.85);
@@ -889,6 +900,36 @@ const SHEET_NAME = "DANH SÁCH CTKM";
         background: rgba(255, 193, 7, 0.14);
         color: #ffda6a;
         border-color: rgba(255, 193, 7, 0.35);
+      }
+      /* Nút thao tác từng dòng: icon to + tooltip tự vẽ hiện ngay khi
+         hover (tooltip nằm phía trái nút để không bị khung bảng cắt). */
+      .promo-act {
+        position: relative;
+        font-size: 16.5px;
+        line-height: 1.25;
+        padding: 5px 9px;
+      }
+      .promo-act::after {
+        content: attr(data-tip);
+        position: absolute;
+        right: calc(100% + 8px);
+        top: 50%;
+        transform: translateY(-50%);
+        background: #0d172d;
+        color: #fff;
+        border: 1px solid rgba(255, 255, 255, 0.35);
+        padding: 3px 9px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 400;
+        white-space: nowrap;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.12s ease;
+        z-index: 40;
+      }
+      .promo-act:hover::after {
+        opacity: 1;
       }
       .promo-row-out td {
         background: rgba(214, 57, 57, 0.07);
