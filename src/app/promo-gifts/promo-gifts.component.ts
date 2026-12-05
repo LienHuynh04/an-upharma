@@ -40,6 +40,14 @@ type PromoStatus = "active" | "upcoming" | "expired";
 /** Trang này chỉ quản lí quà cho 3 nhà chính của chuỗi An. */
 const PROMO_SHOP_CODES = ["SHOP0025", "SHOP0097", "SHOP0144"];
 
+interface PromoPeriodChip {
+  label: string;
+  from: string | null;
+  to: string | null;
+  /** Đợt này có chứa ngày đang xem hay không (chip được tô active). */
+  active: boolean;
+}
+
 interface PromoRowMeta {
   out?: boolean;
   from?: string;
@@ -370,12 +378,24 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                 <span class="badge" [ngClass]="statusClass(programStatuses[pi])">
                   {{ statusLabel(programStatuses[pi]) }}
                 </span>
-                <span
-                  class="badge bg-light text-dark border"
-                  *ngFor="let lbl of periodLabelsList[pi]"
-                >
-                  📅 {{ lbl }}
-                </span>
+                <ng-container *ngFor="let chip of periodChipsList[pi]">
+                  <button
+                    *ngIf="chip.from"
+                    type="button"
+                    class="badge bg-light text-dark border promo-period-chip"
+                    [class.promo-chip-active]="chip.active"
+                    title="Bấm để xem theo ngày bắt đầu đợt này"
+                    (click)="viewPeriod(chip)"
+                  >
+                    📅 {{ chip.label }}
+                  </button>
+                  <span
+                    *ngIf="!chip.from"
+                    class="badge bg-light text-dark border"
+                  >
+                    📅 {{ chip.label }}
+                  </span>
+                </ng-container>
                 <span class="opacity-75" *ngIf="periodFallbackList[pi]">
                   (theo kỳ chung của file)
                 </span>
@@ -820,6 +840,32 @@ const SHEET_NAME = "DANH SÁCH CTKM";
         background: linear-gradient(90deg, #1d3a6b, #2f5aa0);
         box-shadow: inset 0 -3px 0 #ffc107;
       }
+      /* Chip khoảng ngày: hover sáng + nhích lên, focus có vòng vàng,
+         active (đợt chứa ngày đang xem) thì nền vàng. Bấm chip = nhảy
+         ngày đang xem tới ngày bắt đầu của đợt. */
+      .promo-period-chip {
+        cursor: pointer;
+        transition: all 0.12s ease;
+      }
+      .promo-period-chip:hover {
+        filter: brightness(1.1);
+        transform: translateY(-1px);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+      }
+      .promo-period-chip:focus-visible {
+        outline: 2px solid #ffc107;
+        outline-offset: 2px;
+      }
+      .promo-period-chip:active {
+        transform: translateY(0);
+        box-shadow: none;
+      }
+      .promo-period-chip.promo-chip-active {
+        background: #ffc107 !important;
+        border-color: #ffc107 !important;
+        color: #212529 !important;
+        font-weight: 700;
+      }
       .promo-program-head .small {
         color: rgba(255, 255, 255, 0.85);
       }
@@ -1057,7 +1103,7 @@ export class PromoGiftsComponent implements OnInit {
   /** Xem theo ngày: trạng thái + lịch của mọi chương trình tính theo ngày này. */
   viewDate = "";
   programStatuses: PromoStatus[] = [];
-  periodLabelsList: string[][] = [];
+  periodChipsList: PromoPeriodChip[][] = [];
   periodFallbackList: boolean[] = [];
 
   /** Import review: dữ liệu đã đọc nhưng CHƯA áp dụng, chờ người dùng OK. */
@@ -1398,18 +1444,23 @@ export class PromoGiftsComponent implements OnInit {
         this.data.programs = withStatus.map((x) => x.p);
       }
       this.programStatuses = withStatus.map((x) => x.status);
-      this.periodLabelsList = this.data.programs.map((p) => {
+      this.periodChipsList = this.data.programs.map((p) => {
         const ranges = this.effectivePeriods(p);
         return ranges.length
-          ? ranges.map((r) => `${this.fmtDateVN(r.from)} – ${this.fmtDateVN(r.to)}`)
-          : ["Suốt kỳ áp dụng"];
+          ? ranges.map((r) => ({
+              label: `${this.fmtDateVN(r.from)} – ${this.fmtDateVN(r.to)}`,
+              from: r.from,
+              to: r.to,
+              active: r.from <= this.viewDate && this.viewDate <= r.to,
+            }))
+          : [{ label: "Suốt kỳ áp dụng", from: null, to: null, active: false }];
       });
       this.periodFallbackList = this.data.programs.map(
         (p) => !(p.periods && p.periods.length),
       );
     } else {
       this.programStatuses = [];
-      this.periodLabelsList = [];
+      this.periodChipsList = [];
       this.periodFallbackList = [];
     }
     this.refreshSimulator();
@@ -1682,6 +1733,13 @@ export class PromoGiftsComponent implements OnInit {
    *  dấu hết quà (nút 📦 ở cột Action của từng dòng). */
   isOutFilterOn(p: PromoProgram): boolean {
     return this.outFilterPrograms.has(p);
+  }
+
+  /** Bấm vào chip khoảng ngày: nhảy ngày đang xem tới ngày bắt đầu đợt đó. */
+  viewPeriod(chip: PromoPeriodChip): void {
+    if (!chip.from) return;
+    this.viewDate = chip.from;
+    this.refreshDerived();
   }
 
   toggleOutFilter(p: PromoProgram): void {
