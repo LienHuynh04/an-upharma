@@ -1,7 +1,6 @@
 import { CommonModule } from "@angular/common";
 import { Component, OnInit } from "@angular/core";
 import { FormsModule } from "@angular/forms";
-import * as XLSX from "xlsx";
 import { PROMO_SAMPLE_DATA } from "./promo-sample-data";
 
 /**
@@ -896,6 +895,9 @@ export class PromoGiftsComponent implements OnInit {
     try {
       // Nhường một nhịp để thanh loading kịp hiện trước khi đọc file (việc nặng)
       await new Promise((r) => setTimeout(r, 60));
+      // Thư viện đọc Excel chỉ tải khi bấm import — không nằm trong gói trang,
+      // nên mở trang lần đầu nhẹ và nhanh hơn hẳn.
+      const XLSX = await import("xlsx");
       const buf = await file.arrayBuffer();
       // Đọc metadata trước (rất nhẹ) để biết file có sheet cần lấy hay không,
       // rồi CHỈ parse sheet DANH SÁCH CTKM — bỏ qua các sheet danh sách hàng
