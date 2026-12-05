@@ -150,7 +150,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
           </div>
         </div>
 
-        <div class="card mb-3" *ngIf="tierPrograms().length">
+        <div class="card mb-3" *ngIf="hasTiers">
           <div class="card-header fw-bold bg-success text-white">
             🧪 Test giỏ hàng — giả lập POS (lọc khuyến mãi theo giá tiền)
           </div>
@@ -162,6 +162,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                   type="number"
                   class="form-control"
                   [(ngModel)]="cartTotal"
+                  (ngModelChange)="refreshSimulator()"
                   min="0"
                   step="1000"
                 />
@@ -170,7 +171,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                     type="button"
                     class="btn btn-outline-secondary btn-sm"
                     *ngFor="let amt of quickAmounts"
-                    (click)="cartTotal = amt"
+                    (click)="cartTotal = amt; refreshSimulator()"
                   >
                     {{ amt / 1000 }}K
                   </button>
@@ -182,6 +183,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                   type="number"
                   class="form-control"
                   [(ngModel)]="cartHs1"
+                  (ngModelChange)="refreshSimulator()"
                   min="0"
                   step="1000"
                 />
@@ -190,14 +192,14 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                   <button
                     type="button"
                     class="btn btn-link btn-sm p-0 ms-1"
-                    (click)="cartHs1 = cartTotal"
+                    (click)="cartHs1 = cartTotal; refreshSimulator()"
                   >
                     (HS1 = tổng đơn)
                   </button>
                 </div>
                 <button type="button" class="btn btn-success w-100 mt-3 promo-pay-btn">
                   🎁 THANH TOÁN (F9) — {{ fmtNum(cartTotal || 0) }}đ
-                  <span class="badge bg-danger ms-1">{{ matchedGifts().length }}</span>
+                  <span class="badge bg-danger ms-1">{{ simGifts.length }}</span>
                 </button>
                 <div class="small text-secondary mt-2">
                   Số món quà lọc được thay đổi trực tiếp theo số tiền nhập ở trên — đúng
@@ -208,13 +210,13 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                 <div class="promo-pos-panel">
                   <div class="fw-bold text-success mb-2">Khuyến mại áp dụng cho giỏ này</div>
                   <div
-                    *ngIf="matchedGifts().length === 0"
+                    *ngIf="simGifts.length === 0"
                     class="text-secondary small py-3 text-center"
                   >
                     Giỏ chưa đạt bậc khuyến mãi nào — thử tăng tổng tiền đơn lên
-                    {{ fmtNum(nextThreshold()) }}đ.
+                    {{ fmtNum(simNextThreshold) }}đ.
                   </div>
-                  <div class="promo-pos-item" *ngFor="let g of matchedGifts()">
+                  <div class="promo-pos-item" *ngFor="let g of simGifts">
                     <div class="fw-semibold">
                       [{{ campaignTag() }}] {{ g.programName }} HD {{ g.thresholdK }}K{{
                         g.basis === "hs" ? " HS" : ""
@@ -225,9 +227,9 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                       {{ g.unit }}
                     </div>
                   </div>
-                  <div *ngIf="matchedVouchers().length" class="small mt-2">
+                  <div *ngIf="simVouchers.length" class="small mt-2">
                     🎟 Voucher đạt được:
-                    <span *ngFor="let v of matchedVouchers(); let last = last">
+                    <span *ngFor="let v of simVouchers; let last = last">
                       {{ v.name }} (bậc {{ v.thresholdK }}K{{ v.basis === "hs" ? " HS" : "" }}){{
                         last ? "" : ", "
                       }}
@@ -520,6 +522,15 @@ export class PromoGiftsComponent implements OnInit {
   editInfo = false;
 
   /** Giả lập giỏ hàng POS: tổng tiền đơn + phần tiền hàng hệ số 1 (HS1). */
+  // Kết quả lọc giỏ hàng được TÍNH SẴN mỗi khi dữ liệu/giỏ thay đổi và lưu
+  // vào field — template chỉ đọc field. (Trước đây template gọi thẳng
+  // matchedGifts()/matchedVouchers() ở *ngFor/*ngIf: mỗi lượt kiểm tra thay
+  // đổi lại tạo mảng + object mới, Angular phá đi dựng lại danh sách liên
+  // tục không dứt khi điều hướng trong app → treo cứng trang.)
+  simGifts: ReturnType<PromoGiftsComponent["matchedGifts"]> = [];
+  simVouchers: ReturnType<PromoGiftsComponent["matchedVouchers"]> = [];
+  simNextThreshold = 0;
+  hasTiers = false;
   cartTotal = 369600;
   cartHs1 = 369600;
   quickAmounts = [100000, 150000, 200000, 300000, 600000, 800000, 1000000];
@@ -542,6 +553,7 @@ export class PromoGiftsComponent implements OnInit {
     if (!this.data && !cleared) {
       this.data = JSON.parse(JSON.stringify(PROMO_SAMPLE_DATA)) as PromoWorkbook;
     }
+    this.refreshSimulator();
   }
 
   get stats(): { programs: number; rows: number; accounting: number } {
@@ -637,6 +649,14 @@ export class PromoGiftsComponent implements OnInit {
       });
     }
     return tiers;
+  }
+
+  /** Tính sẵn kết quả giỏ hàng vào các field sim* cho template đọc. */
+  refreshSimulator(): void {
+    this.hasTiers = this.tierPrograms().length > 0;
+    this.simGifts = this.hasTiers ? this.matchedGifts() : [];
+    this.simVouchers = this.hasTiers ? this.matchedVouchers() : [];
+    this.simNextThreshold = this.hasTiers ? this.nextThreshold() : 0;
   }
 
   /** Quà (không gồm voucher) mà giỏ hiện tại đạt được, theo đúng logic POS. */
@@ -763,6 +783,7 @@ export class PromoGiftsComponent implements OnInit {
   // ---------- Chỉnh sửa (tự lưu vào localStorage sau mỗi thay đổi) ----------
 
   private persist(): void {
+    this.refreshSimulator();
     try {
       if (this.data) localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
     } catch {
@@ -871,6 +892,7 @@ export class PromoGiftsComponent implements OnInit {
 
   clearData(): void {
     this.data = null;
+    this.refreshSimulator();
     this.editingProgram = null;
     this.editInfo = false;
     this.query = "";
@@ -925,6 +947,7 @@ export class PromoGiftsComponent implements OnInit {
         timeZone: "Asia/Ho_Chi_Minh",
       });
       this.data = parsed;
+      this.refreshSimulator();
       this.editingProgram = null;
       this.editInfo = false;
       this.query = "";
