@@ -459,12 +459,14 @@ const SHEET_NAME = "DANH SÁCH CTKM";
               </div>
             </div>
 
-            <div class="alert alert-secondary py-2 small mb-2" *ngIf="p.outOfStock">
-              📦 Chương trình đã hết quà — các dòng quà đang được ẩn. Bấm
-              <strong>↩ Mở lại</strong> ở đầu thẻ để hiển thị lại.
+            <div class="alert alert-danger py-2 small mb-2" *ngIf="p.outOfStock">
+              📦 Chương trình này đang <strong>hết quà</strong> — giỏ POS sẽ
+              không tính chương trình này. Các dòng quà vẫn hiển thị bên dưới
+              để xem và sửa; trạng thái này chỉ áp dụng cho riêng chương trình
+              này, không ảnh hưởng các chương trình khác.
             </div>
 
-            <div class="table-responsive" *ngIf="p.headers.length && !p.outOfStock">
+            <div class="table-responsive" *ngIf="p.headers.length">
               <table class="table table-sm table-bordered align-middle mb-2 promo-table">
                 <thead>
                   <tr>
@@ -576,7 +578,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
               </table>
             </div>
 
-            <div class="mb-2" *ngIf="!p.outOfStock">
+            <div class="mb-2">
               <button type="button" class="btn btn-outline-primary btn-sm" (click)="addRow(p)">
                 ＋ Thêm dòng
               </button>
