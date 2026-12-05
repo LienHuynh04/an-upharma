@@ -885,6 +885,11 @@ const SHEET_NAME = "DANH SÁCH CTKM";
         font-size: 0.85rem;
         margin-bottom: 8px;
       }
+      :host-context([data-bs-theme="dark"]) .promo-totals-line {
+        background: rgba(255, 193, 7, 0.14);
+        color: #ffda6a;
+        border-color: rgba(255, 193, 7, 0.35);
+      }
       .promo-row-out td {
         background: rgba(214, 57, 57, 0.07);
       }
@@ -953,18 +958,15 @@ const SHEET_NAME = "DANH SÁCH CTKM";
         padding: 10px 12px;
       }
       .promo-pos-panel {
-        background: #f4f6fb;
-        color: #1c2733;
+        background: var(--bs-tertiary-bg);
         border-radius: 12px;
         padding: 12px 14px;
         max-height: 430px;
         overflow-y: auto;
       }
-      .promo-pos-panel .text-secondary {
-        color: #68707c !important;
-      }
       .promo-pos-item {
-        background: #fff;
+        background: var(--bs-body-bg);
+        border: 1px solid var(--bs-border-color);
         border-radius: 10px;
         padding: 8px 12px;
         margin-bottom: 8px;
