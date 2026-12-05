@@ -1,6 +1,7 @@
 // Dữ liệu mẫu nạp sẵn cho trang Quà khuyến mãi — trích từ file CTKM của
 // chủ shop (bản copy gửi ngày 05/12), sheet DANH SÁCH CTKM, đã cắt gọn mỗi
 // chương trình còn tối đa ~18 dòng (cắt theo trọn bậc) cho bản demo nhẹ.
+// Trường periods là lịch áp dụng đọc từ cột Thời gian của từng chương trình.
 export const PROMO_SAMPLE_DATA = {
  "fileName": "CTKM_chung_nha__25_t12__1.xlsx",
  "importedAt": "dữ liệu mẫu nạp sẵn",
@@ -200,6 +201,16 @@ export const PROMO_SAMPLE_DATA = {
    "totalsRow": null,
    "notes": [
     "⚠ Không áp dụng cho các mã hàng: Ketosteril, Cerebrolysin.Voucher chỉ trừ trực tiếp cho đơn mua hàng hệ số và không áp dụng cho hàng quảng cáo: Eco, Thái Minh, sữa"
+   ],
+   "periods": [
+    {
+     "from": "2026-12-05",
+     "to": "2026-12-12"
+    },
+    {
+     "from": "2026-12-24",
+     "to": "2027-01-03"
+    }
    ]
   },
   {
@@ -482,6 +493,16 @@ export const PROMO_SAMPLE_DATA = {
    "totalsRow": null,
    "notes": [
     "⚠ Voucher chỉ trừ trực tiếp cho đơn mua. Voucher chỉ áp dụng cho hàng hệ số"
+   ],
+   "periods": [
+    {
+     "from": "2026-12-05",
+     "to": "2026-12-12"
+    },
+    {
+     "from": "2026-12-24",
+     "to": "2027-01-03"
+    }
    ]
   },
   {
@@ -510,6 +531,12 @@ export const PROMO_SAMPLE_DATA = {
    "totalsRow": null,
    "notes": [
     "⚠ Mỗi khách hàng nhận quà 1 lần trong suốt chương trình."
+   ],
+   "periods": [
+    {
+     "from": "2026-12-13",
+     "to": "2026-12-23"
+    }
    ]
   },
   {
@@ -609,7 +636,8 @@ export const PROMO_SAMPLE_DATA = {
    ],
    "notes": [
     "⚠ Tổng xác suất phải bằng đúng 100%. Mỗi lượt quay chỉ trúng 1 phần thưởng."
-   ]
+   ],
+   "periods": []
   },
   {
    "title": "CHƯƠNG TRÌNH 5: MUA 1 TẶNG 1",
@@ -701,7 +729,8 @@ export const PROMO_SAMPLE_DATA = {
    "totalsRow": null,
    "notes": [
     "⚠ Mỗi SP mua chỉ được tặng 1 SP. Ghi rõ số lượng mua tối thiểu nếu có."
-   ]
+   ],
+   "periods": []
   },
   {
    "title": "CHƯƠNG TRÌNH 6: MUA COMBO TẶNG QUÀ",
@@ -801,7 +830,8 @@ export const PROMO_SAMPLE_DATA = {
    "totalsRow": null,
    "notes": [
     "⚠ Phải mua đủ SP A và SP B mới được nhận quà C. Ghi rõ số lượng từng SP cần mua."
-   ]
+   ],
+   "periods": []
   },
   {
    "title": "CHƯƠNG TRÌNH 4: BỐC THĂM MAY MẮN",
@@ -911,6 +941,12 @@ export const PROMO_SAMPLE_DATA = {
    ],
    "notes": [
     "⚠ Tổng xác suất phải bằng đúng 100%. Mỗi lượt quay chỉ trúng 1 phần thưởng."
+   ],
+   "periods": [
+    {
+     "from": "2026-12-13",
+     "to": "2026-12-23"
+    }
    ]
   }
  ]

@@ -27,7 +27,14 @@ interface PromoProgram {
   rows: unknown[][];
   totalsRow: unknown[] | null;
   notes: string[];
+  /** Lịch áp dụng: các khoảng ngày [from, to] dạng ISO yyyy-mm-dd, đọc từ cột
+   *  Thời gian của file (một chương trình có thể chạy nhiều đợt rời nhau). */
+  periods: { from: string; to: string }[];
+  /** Đánh dấu tay: chương trình đã hết quà (kho quà nằm ngoài file Excel). */
+  outOfStock?: boolean;
 }
+
+type PromoStatus = "active" | "upcoming" | "expired" | "out";
 
 interface PromoWorkbook {
   fileName: string;
@@ -39,6 +46,7 @@ interface PromoWorkbook {
 }
 
 const STORAGE_KEY = "upharma_promo_gifts_demo_v1";
+const STORAGE_KEY_V2 = "upharma_promo_gifts_v2";
 const CLEARED_KEY = "upharma_promo_gifts_demo_cleared";
 const SHEET_NAME = "DANH SÁCH CTKM";
 
@@ -77,7 +85,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
             *ngIf="data"
             (click)="clearData()"
           >
-            Xoá dữ liệu
+            Xoá dữ liệu {{ selectedShopLabel }}
           </button>
         </div>
         <input
@@ -91,6 +99,49 @@ const SHEET_NAME = "DANH SÁCH CTKM";
 
       <div *ngIf="error" class="alert alert-danger py-2">{{ error }}</div>
       <div *ngIf="notice" class="alert alert-success py-2">{{ notice }}</div>
+
+      <div class="card mb-3">
+        <div class="card-body py-2">
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <span class="fw-semibold small">Nhà thuốc:</span>
+            <button
+              type="button"
+              class="btn btn-sm"
+              *ngFor="let sm of shopSummaries"
+              [class.btn-primary]="sm.code === selectedShop"
+              [class.btn-outline-primary]="sm.code !== selectedShop"
+              (click)="selectShop(sm.code)"
+            >
+              {{ sm.label }}
+              <span
+                class="badge ms-1"
+                [class.bg-success]="sm.hasData"
+                [class.bg-secondary]="!sm.hasData"
+              >
+                {{ sm.hasData ? sm.programs + " CT" : "chưa có dữ liệu" }}
+              </span>
+            </button>
+            <div class="ms-auto d-flex align-items-center gap-2">
+              <label class="small fw-semibold mb-0" for="promoViewDate">Xem theo ngày:</label>
+              <input
+                id="promoViewDate"
+                type="date"
+                class="form-control form-control-sm"
+                style="width: 165px"
+                [ngModel]="viewDate"
+                (ngModelChange)="setViewDate($event)"
+              />
+              <button type="button" class="btn btn-outline-secondary btn-sm" (click)="backToToday()">
+                Hôm nay
+              </button>
+            </div>
+          </div>
+          <div class="small text-secondary mt-1" *ngIf="shopSummaries.length">
+            Mỗi nhà có bộ khuyến mãi riêng. Trạng thái chương trình và giỏ hàng test
+            đều tính theo ngày đang xem ({{ fmtViewDate() }}).
+          </div>
+        </div>
+      </div>
 
       <ng-container *ngIf="data; else emptyState">
         <div class="card mb-3">
@@ -209,6 +260,9 @@ const SHEET_NAME = "DANH SÁCH CTKM";
               <div class="col-lg-7">
                 <div class="promo-pos-panel">
                   <div class="fw-bold text-success mb-2">Khuyến mại áp dụng cho giỏ này</div>
+                  <div class="small text-secondary mb-2">
+                    Chỉ tính các chương trình 🟢 Đang chạy ngày {{ fmtViewDate() }}.
+                  </div>
                   <div
                     *ngIf="simGifts.length === 0"
                     class="text-secondary small py-3 text-center"
@@ -251,7 +305,11 @@ const SHEET_NAME = "DANH SÁCH CTKM";
           />
         </div>
 
-        <div class="card mb-3" *ngFor="let p of data.programs; let pi = index">
+        <div
+          class="card mb-3"
+          *ngFor="let p of data.programs; let pi = index"
+          [class.promo-program-done]="programStatuses[pi] === 'expired' || programStatuses[pi] === 'out'"
+        >
           <div
             class="promo-program-head px-3 py-2 d-flex justify-content-between align-items-start gap-2"
           >
@@ -266,16 +324,41 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                   >Thời gian: <b>{{ p.time }}</b></span
                 >
               </div>
+              <div class="small mt-1 d-flex flex-wrap gap-1 align-items-center">
+                <span class="badge" [ngClass]="statusClass(programStatuses[pi])">
+                  {{ statusLabel(programStatuses[pi]) }}
+                </span>
+                <span
+                  class="badge bg-light text-dark border"
+                  *ngFor="let lbl of periodLabelsList[pi]"
+                >
+                  📅 {{ lbl }}
+                </span>
+                <span class="opacity-75" *ngIf="periodFallbackList[pi]">
+                  (theo kỳ chung của file)
+                </span>
+              </div>
             </div>
-            <button
-              type="button"
-              class="btn btn-sm flex-shrink-0"
-              [class.btn-warning]="editingProgram !== pi"
-              [class.btn-success]="editingProgram === pi"
-              (click)="toggleEdit(pi)"
-            >
-              {{ editingProgram === pi ? "✔ Xong" : "✏️ Sửa" }}
-            </button>
+            <div class="d-flex gap-1 flex-shrink-0">
+              <button
+                type="button"
+                class="btn btn-sm"
+                [class.btn-danger]="p.outOfStock"
+                [class.btn-outline-light]="!p.outOfStock"
+                (click)="toggleOutOfStock(p)"
+              >
+                {{ p.outOfStock ? "↩ Mở lại" : "📦 Hết quà" }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                [class.btn-warning]="editingProgram !== pi"
+                [class.btn-success]="editingProgram === pi"
+                (click)="toggleEdit(pi)"
+              >
+                {{ editingProgram === pi ? "✔ Xong" : "✏️ Sửa" }}
+              </button>
+            </div>
           </div>
           <div class="card-body py-2">
             <div class="small fst-italic mb-2" *ngIf="p.thele">Thể lệ: {{ p.thele }}</div>
@@ -297,6 +380,43 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                 <div class="col-12">
                   <label class="form-label mb-1">Thể lệ</label>
                   <input class="form-control form-control-sm" [ngModel]="p.thele" (ngModelChange)="setProgramField(p, 'thele', $event)" />
+                </div>
+                <div class="col-12">
+                  <label class="form-label mb-1">Lịch áp dụng (các khoảng ngày)</label>
+                  <div
+                    class="d-flex flex-wrap align-items-center gap-2 mb-1"
+                    *ngFor="let per of p.periods; let peri = index"
+                  >
+                    <input
+                      type="date"
+                      class="form-control form-control-sm"
+                      style="width: 165px"
+                      [ngModel]="per.from"
+                      (ngModelChange)="setPeriodField(p, peri, 'from', $event)"
+                    />
+                    <span>→</span>
+                    <input
+                      type="date"
+                      class="form-control form-control-sm"
+                      style="width: 165px"
+                      [ngModel]="per.to"
+                      (ngModelChange)="setPeriodField(p, peri, 'to', $event)"
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-outline-danger btn-sm py-0 px-1"
+                      title="Xoá khoảng này"
+                      (click)="removePeriod(p, peri)"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <button type="button" class="btn btn-outline-primary btn-sm" (click)="addPeriod(p)">
+                    ＋ Thêm khoảng ngày
+                  </button>
+                  <span class="text-secondary ms-2" *ngIf="!p.periods.length">
+                    Chưa có lịch riêng — chạy theo kỳ áp dụng chung của file.
+                  </span>
                 </div>
               </div>
             </div>
@@ -400,9 +520,10 @@ const SHEET_NAME = "DANH SÁCH CTKM";
         </div>
 
         <p class="text-secondary small">
-          Bản demo: dữ liệu chỉ lưu trong trình duyệt này (localStorage), chưa đồng bộ
-          Firebase. Mọi chỉnh sửa được tự lưu ngay vào trình duyệt; import file mới sẽ
-          thay thế dữ liệu đang hiển thị.
+          Bản demo: dữ liệu lưu riêng theo từng nhà thuốc trong trình duyệt này
+          (localStorage), chưa đồng bộ Firebase. Mọi chỉnh sửa được tự lưu ngay.
+          Import file mới sẽ mở màn hình kiểm tra trước — chỉ khi bấm OK mới áp
+          dụng và thay thế dữ liệu của nhà được chọn.
         </p>
       </ng-container>
 
@@ -410,7 +531,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
         <div class="card">
           <div class="card-body text-center py-5">
             <div style="font-size: 44px">🎁</div>
-            <h5 class="mt-2">Chưa có dữ liệu khuyến mãi</h5>
+            <h5 class="mt-2">Chưa có dữ liệu khuyến mãi — {{ selectedShopLabel }}</h5>
             <p class="text-secondary mx-auto" style="max-width: 560px">
               Bấm <b>Import file Excel</b> và chọn file CTKM theo format chung của nhà
               thuốc. Trang chỉ đọc sheet <b>DANH SÁCH CTKM</b>: thông tin cửa hàng, kỳ áp
@@ -428,6 +549,144 @@ const SHEET_NAME = "DANH SÁCH CTKM";
           </div>
         </div>
       </ng-template>
+
+      <div class="promo-review-backdrop" *ngIf="review">
+        <div class="promo-review-card card shadow">
+          <div class="card-header d-flex justify-content-between align-items-center gap-2">
+            <b>🔎 Kiểm tra dữ liệu trước khi áp dụng</b>
+            <span class="small text-secondary text-truncate">{{ review.fileName }}</span>
+          </div>
+          <div class="card-body">
+            <div class="row g-2 small mb-2">
+              <div class="col-md-4">
+                <div class="text-secondary">Cửa hàng / Chi nhánh (trong file)</div>
+                <div class="fw-semibold">{{ review.shop || "—" }}</div>
+              </div>
+              <div class="col-md-4">
+                <div class="text-secondary">Kỳ áp dụng</div>
+                <div class="fw-semibold">{{ review.period || "—" }}</div>
+              </div>
+              <div class="col-md-4">
+                <div class="text-secondary">Người lập</div>
+                <div class="fw-semibold">{{ review.author || "—" }}</div>
+              </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 mb-3">
+              <span class="badge bg-primary">{{ review.programs.length }} chương trình</span>
+              <span class="badge bg-info text-dark">{{ reviewRows }} dòng quà / voucher</span>
+              <span class="badge bg-success">Tổng hạch toán: {{ fmtNum(reviewAccounting) }} đ</span>
+            </div>
+
+            <div class="border rounded p-2 mb-3">
+              <div class="small fw-semibold mb-1">Áp dụng vào nhà:</div>
+              <div *ngIf="reviewFileShop">
+                <div class="small mb-2">
+                  File này thuộc về <b>{{ shopLabelOf(reviewFileShop) }}</b>
+                  <span *ngIf="reviewFileShop === selectedShop">(đúng nhà đang chọn ✓)</span>
+                </div>
+                <div class="alert alert-warning py-2 mb-2" *ngIf="reviewFileShop !== selectedShop">
+                  ⚠ Bạn đang xem {{ selectedShopLabel }} nhưng file này là của
+                  {{ shopLabelOf(reviewFileShop) }} — chọn đúng nhà trước khi áp dụng.
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    [class.btn-primary]="reviewTarget === reviewFileShop"
+                    [class.btn-outline-primary]="reviewTarget !== reviewFileShop"
+                    (click)="reviewTarget = reviewFileShop"
+                  >
+                    {{ shopLabelOf(reviewFileShop) }} (theo file)
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    *ngIf="reviewFileShop !== selectedShop"
+                    [class.btn-primary]="reviewTarget === selectedShop"
+                    [class.btn-outline-primary]="reviewTarget !== selectedShop"
+                    (click)="reviewTarget = selectedShop"
+                  >
+                    {{ selectedShopLabel }} (nhà đang chọn)
+                  </button>
+                </div>
+              </div>
+              <div *ngIf="!reviewFileShop">
+                <div class="small text-secondary mb-1">
+                  Không nhận diện được nhà từ tên trong file — chọn nhà để áp dụng:
+                </div>
+                <select
+                  class="form-select form-select-sm"
+                  style="max-width: 260px"
+                  [ngModel]="reviewTarget"
+                  (ngModelChange)="reviewTarget = $event"
+                >
+                  <option *ngFor="let sh of shops" [value]="sh.code">{{ sh.label }}</option>
+                </select>
+              </div>
+              <div class="alert alert-info py-2 mt-2 mb-0" *ngIf="reviewTargetBook() as tb">
+                {{ shopLabelOf(reviewTarget) }} hiện đang có {{ tb.programs.length }} chương
+                trình (import lúc {{ tb.importedAt }}). Bấm OK sẽ
+                <b>thay thế toàn bộ</b> dữ liệu của nhà này.
+              </div>
+            </div>
+
+            <div class="alert alert-warning py-2" *ngIf="reviewWarnings.length">
+              <div class="fw-bold mb-1">⚠ Điểm cần kiểm tra:</div>
+              <ul class="mb-0 ps-3">
+                <li *ngFor="let w of reviewWarnings">{{ w }}</li>
+              </ul>
+            </div>
+
+            <div class="mb-3" *ngFor="let p of review.programs">
+              <div class="fw-bold">{{ p.title }}</div>
+              <div class="small text-secondary" *ngIf="p.name || p.time">
+                <span *ngIf="p.name">Tên CT: <b>{{ p.name }}</b></span>
+                <span *ngIf="p.name && p.time"> · </span>
+                <span *ngIf="p.time">Thời gian: <b>{{ p.time }}</b></span>
+              </div>
+              <div class="small mb-1" *ngIf="p.periods.length">
+                <span class="me-1">Lịch đọc được:</span>
+                <span class="badge bg-light text-dark border me-1" *ngFor="let r of p.periods">
+                  📅 {{ fmtDateVN(r.from) }} – {{ fmtDateVN(r.to) }}
+                </span>
+              </div>
+              <div class="table-responsive" *ngIf="p.headers.length">
+                <table class="table table-sm table-bordered align-middle mb-1 promo-table">
+                  <thead>
+                    <tr>
+                      <th *ngFor="let h of p.headers">{{ h }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr *ngFor="let row of p.rows" [class.promo-sub-row]="isBlank(row[0])">
+                      <td *ngFor="let cell of row; let i = index">{{ fmtCell(p, i, cell) }}</td>
+                    </tr>
+                    <tr *ngIf="p.totalsRow" class="table-warning fw-bold">
+                      <td *ngFor="let cell of p.totalsRow; let i = index">
+                        {{ fmtCell(p, i, cell) }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div
+                class="alert alert-warning py-1 px-2 small mb-1"
+                *ngFor="let note of p.notes"
+              >
+                {{ note }}
+              </div>
+            </div>
+          </div>
+          <div class="card-footer d-flex justify-content-end gap-2">
+            <button type="button" class="btn btn-outline-secondary" (click)="cancelReview()">
+              Huỷ — không áp dụng
+            </button>
+            <button type="button" class="btn btn-success" (click)="applyReview()">
+              ✔ OK — Áp dụng vào {{ shopLabelOf(reviewTarget) }}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   `,
   styles: [
@@ -481,6 +740,23 @@ const SHEET_NAME = "DANH SÁCH CTKM";
       .promo-cell-input {
         min-width: 84px;
       }
+      .promo-review-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.55);
+        z-index: 2000;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        overflow-y: auto;
+        padding: 24px 12px;
+      }
+      .promo-review-card {
+        width: min(1060px, 96vw);
+      }
+      .promo-program-done {
+        opacity: 0.55;
+      }
       .promo-edit-form {
         background: #fff8e1;
         border: 1px dashed #e0a800;
@@ -517,6 +793,32 @@ export class PromoGiftsComponent implements OnInit {
   importing = false;
   query = "";
 
+  /** Quản lí theo nhà: danh sách shop của tài khoản + dữ liệu riêng từng shop. */
+  shops: { code: string; label: string }[] = [];
+  selectedShop = "";
+  shopBooks: Record<string, PromoWorkbook | null> = {};
+  shopSummaries: {
+    code: string;
+    label: string;
+    hasData: boolean;
+    programs: number;
+    importedAt: string;
+  }[] = [];
+
+  /** Xem theo ngày: trạng thái + lịch của mọi chương trình tính theo ngày này. */
+  viewDate = "";
+  programStatuses: PromoStatus[] = [];
+  periodLabelsList: string[][] = [];
+  periodFallbackList: boolean[] = [];
+
+  /** Import review: dữ liệu đã đọc nhưng CHƯA áp dụng, chờ người dùng OK. */
+  review: PromoWorkbook | null = null;
+  reviewTarget = "";
+  reviewFileShop = "";
+  reviewWarnings: string[] = [];
+  reviewRows = 0;
+  reviewAccounting = 0;
+
   /** Chỉnh sửa: index chương trình đang sửa + cờ sửa thông tin đầu sheet. */
   editingProgram: number | null = null;
   editInfo = false;
@@ -536,24 +838,130 @@ export class PromoGiftsComponent implements OnInit {
   quickAmounts = [100000, 150000, 200000, 300000, 600000, 800000, 1000000];
 
   ngOnInit(): void {
+    this.viewDate = this.todayISO();
+    this.shops = this.loadShops();
+    this.shopBooks = this.loadBooks();
+    // Bổ sung vào danh sách chọn các shop đã có dữ liệu lưu nhưng không nằm
+    // trong phiên đăng nhập (ví dụ dữ liệu mẫu của NT25), rồi mặc định mở
+    // vào một nhà ĐÃ có dữ liệu để mở trang là thấy ngay.
+    for (const code of Object.keys(this.shopBooks)) {
+      if (!this.shops.some((x) => x.code === code)) {
+        this.shops.push({ code, label: this.shopLabel(code) });
+      }
+    }
+    this.shops.sort((a, b) => a.code.localeCompare(b.code));
+    const withData = this.shops.filter((x) => this.shopBooks[x.code]);
+    this.selectedShop =
+      withData.find((x) => x.code === "SHOP0025")?.code ??
+      withData[0]?.code ??
+      this.shops.find((x) => x.code === "SHOP0025")?.code ??
+      this.shops[0]?.code ??
+      "SHOP0025";
+    this.data = this.shopBooks[this.selectedShop] ?? null;
+    this.refreshDerived();
+  }
+
+  /** Danh sách shop lấy từ phiên đăng nhập (ShopLst); không có thì dùng 3 nhà quen thuộc. */
+  private loadShops(): { code: string; label: string }[] {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) this.data = JSON.parse(raw) as PromoWorkbook;
+      const raw = localStorage.getItem("upharma_session");
+      const lst = raw
+        ? (JSON.parse(raw)?.session?.UserInfo?.ShopLst as
+            | { ShopCode?: string }[]
+            | undefined)
+        : undefined;
+      if (Array.isArray(lst) && lst.length) {
+        return lst
+          .map((x) => String(x.ShopCode || ""))
+          .filter(Boolean)
+          .sort()
+          .map((code) => ({ code, label: this.shopLabel(code) }));
+      }
     } catch {
-      this.data = null;
+      /* ignore */
     }
-    // Chưa có dữ liệu đã lưu (và người dùng chưa chủ động xoá) → nạp sẵn dữ
-    // liệu mẫu từ file CTKM của chủ shop để mở trang là test được ngay.
-    let cleared = false;
+    return ["SHOP0025", "SHOP0097", "SHOP0144"].map((code) => ({
+      code,
+      label: this.shopLabel(code),
+    }));
+  }
+
+  private shopLabel(code: string): string {
+    const digits = code.replace(/\D/g, "").replace(/^0+/, "");
+    return "NT" + (digits || code);
+  }
+
+  get selectedShopLabel(): string {
+    return this.shops.find((x) => x.code === this.selectedShop)?.label ?? this.selectedShop;
+  }
+
+  /**
+   * Nạp dữ liệu theo nhà (key v2). Chưa có v2 thì chuyển dữ liệu v1 cũ (nếu
+   * có) sang cho NT25; chưa từng xoá thì nạp sẵn dữ liệu mẫu cho NT25.
+   */
+  private loadBooks(): Record<string, PromoWorkbook | null> {
     try {
-      cleared = localStorage.getItem(CLEARED_KEY) === "1";
+      const raw = localStorage.getItem(STORAGE_KEY_V2);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, PromoWorkbook | null>;
+        for (const k of Object.keys(parsed)) {
+          if (parsed[k]) parsed[k] = normalizeBook(parsed[k] as PromoWorkbook);
+        }
+        return parsed;
+      }
     } catch {
-      cleared = false;
+      /* ignore */
     }
-    if (!this.data && !cleared) {
-      this.data = JSON.parse(JSON.stringify(PROMO_SAMPLE_DATA)) as PromoWorkbook;
+    try {
+      const v1 = localStorage.getItem(STORAGE_KEY);
+      if (v1) {
+        return { SHOP0025: normalizeBook(JSON.parse(v1) as PromoWorkbook) };
+      }
+      if (localStorage.getItem(CLEARED_KEY) === "1") return { SHOP0025: null };
+    } catch {
+      /* ignore */
     }
-    this.refreshSimulator();
+    return {
+      SHOP0025: normalizeBook(
+        JSON.parse(JSON.stringify(PROMO_SAMPLE_DATA)) as PromoWorkbook,
+      ),
+    };
+  }
+
+  private saveBooks(): void {
+    try {
+      localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(this.shopBooks));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  selectShop(code: string): void {
+    if (code === this.selectedShop) return;
+    this.selectedShop = code;
+    this.data = this.shopBooks[code] ?? null;
+    this.editingProgram = null;
+    this.editInfo = false;
+    this.query = "";
+    this.notice = "";
+    this.error = "";
+    this.refreshDerived();
+  }
+
+  setViewDate(value: string): void {
+    if (!value) return;
+    this.viewDate = value;
+    this.refreshDerived();
+  }
+
+  backToToday(): void {
+    this.setViewDate(this.todayISO());
+  }
+
+  private todayISO(): string {
+    const d = new Date();
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
   }
 
   get stats(): { programs: number; rows: number; accounting: number } {
@@ -651,6 +1059,116 @@ export class PromoGiftsComponent implements OnInit {
     return tiers;
   }
 
+  /** Khoảng áp dụng hiệu lực: lịch riêng của chương trình, trống thì theo kỳ chung của file. */
+  private effectivePeriods(p: PromoProgram): { from: string; to: string }[] {
+    if (p.periods && p.periods.length) return p.periods;
+    return this.data ? parseDateRanges(this.data.period) : [];
+  }
+
+  /** Trạng thái của một chương trình tại một ngày (ISO). */
+  private statusOn(p: PromoProgram, dateISO: string): PromoStatus {
+    if (p.outOfStock) return "out";
+    const ranges = this.effectivePeriods(p);
+    if (!ranges.length) return "active";
+    if (ranges.some((r) => r.from <= dateISO && dateISO <= r.to)) return "active";
+    if (ranges.every((r) => dateISO > r.to)) return "expired";
+    return "upcoming";
+  }
+
+  statusLabel(status: PromoStatus): string {
+    switch (status) {
+      case "active":
+        return "🟢 Đang chạy";
+      case "upcoming":
+        return "🕐 Sắp tới / Tạm nghỉ";
+      case "expired":
+        return "⛔ Đã hết hạn";
+      case "out":
+        return "📦 Hết quà";
+    }
+  }
+
+  statusClass(status: PromoStatus): string {
+    switch (status) {
+      case "active":
+        return "bg-success";
+      case "upcoming":
+        return "bg-warning text-dark";
+      case "expired":
+        return "bg-secondary";
+      case "out":
+        return "bg-danger";
+    }
+  }
+
+  fmtDateVN(iso: string): string {
+    const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+  }
+
+  fmtViewDate(): string {
+    return this.fmtDateVN(this.viewDate);
+  }
+
+  /**
+   * Tính lại mọi dữ liệu phái sinh cho template: trạng thái theo ngày đang
+   * xem, sắp xếp chương trình (đang chạy lên đầu, hết hạn/hết quà xuống
+   * cuối), nhãn lịch áp dụng, tổng quan từng nhà và kết quả giỏ hàng.
+   * Đang sửa một chương trình thì không sắp xếp lại (tránh nhảy thẻ).
+   */
+  refreshDerived(): void {
+    this.shopSummaries = this.shops.map((sh) => {
+      const b = this.shopBooks[sh.code];
+      return {
+        code: sh.code,
+        label: sh.label,
+        hasData: !!b,
+        programs: b ? b.programs.length : 0,
+        importedAt: b ? b.importedAt : "",
+      };
+    });
+    if (this.data) {
+      const withStatus = this.data.programs.map((p) => ({
+        p,
+        status: this.statusOn(p, this.viewDate),
+      }));
+      if (this.editingProgram === null) {
+        const rank: Record<PromoStatus, number> = {
+          active: 0,
+          upcoming: 1,
+          expired: 2,
+          out: 3,
+        };
+        withStatus.sort((x, y) => rank[x.status] - rank[y.status]);
+        this.data.programs = withStatus.map((x) => x.p);
+      }
+      this.programStatuses = withStatus.map((x) => x.status);
+      this.periodLabelsList = this.data.programs.map((p) => {
+        const ranges = this.effectivePeriods(p);
+        return ranges.length
+          ? ranges.map((r) => `${this.fmtDateVN(r.from)} – ${this.fmtDateVN(r.to)}`)
+          : ["Suốt kỳ áp dụng"];
+      });
+      this.periodFallbackList = this.data.programs.map(
+        (p) => !(p.periods && p.periods.length),
+      );
+    } else {
+      this.programStatuses = [];
+      this.periodLabelsList = [];
+      this.periodFallbackList = [];
+    }
+    this.refreshSimulator();
+  }
+
+  /** Các chương trình bậc tiền ĐANG CHẠY ở ngày đang xem — giỏ POS chỉ tính các chương trình này. */
+  private activeTierPrograms(): PromoProgram[] {
+    if (!this.data) return [];
+    return this.tierPrograms().filter((p) => {
+      const i = this.data ? this.data.programs.indexOf(p) : -1;
+      return this.programStatuses[i] === "active";
+    });
+  }
+
   /** Tính sẵn kết quả giỏ hàng vào các field sim* cho template đọc. */
   refreshSimulator(): void {
     this.hasTiers = this.tierPrograms().length > 0;
@@ -676,7 +1194,7 @@ export class PromoGiftsComponent implements OnInit {
       name: string;
       unit: string;
     }[] = [];
-    for (const p of this.tierPrograms()) {
+    for (const p of this.activeTierPrograms()) {
       const basis: "order" | "hs" = /hs1|hệ số/i.test(p.headers[this.thresholdCol(p)])
         ? "hs"
         : "order";
@@ -708,7 +1226,7 @@ export class PromoGiftsComponent implements OnInit {
 
   matchedVouchers(): { name: string; thresholdK: number; basis: "order" | "hs" }[] {
     const out: { name: string; thresholdK: number; basis: "order" | "hs" }[] = [];
-    for (const p of this.tierPrograms()) {
+    for (const p of this.activeTierPrograms()) {
       const basis: "order" | "hs" = /hs1|hệ số/i.test(p.headers[this.thresholdCol(p)])
         ? "hs"
         : "order";
@@ -732,7 +1250,7 @@ export class PromoGiftsComponent implements OnInit {
   /** Ngưỡng tiền thấp nhất chưa đạt — gợi ý cho giỏ trống. */
   nextThreshold(): number {
     let best = 0;
-    for (const p of this.tierPrograms()) {
+    for (const p of this.activeTierPrograms()) {
       const basis = /hs1|hệ số/i.test(p.headers[this.thresholdCol(p)]) ? "hs" : "order";
       const amount = basis === "hs" ? this.cartHs1 || 0 : this.cartTotal || 0;
       for (const tier of this.tiersOf(p)) {
@@ -783,16 +1301,42 @@ export class PromoGiftsComponent implements OnInit {
   // ---------- Chỉnh sửa (tự lưu vào localStorage sau mỗi thay đổi) ----------
 
   private persist(): void {
-    this.refreshSimulator();
-    try {
-      if (this.data) localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
-    } catch {
-      /* ignore */
-    }
+    this.shopBooks[this.selectedShop] = this.data;
+    this.saveBooks();
+    this.refreshDerived();
   }
 
   toggleEdit(i: number): void {
     this.editingProgram = this.editingProgram === i ? null : i;
+    if (this.editingProgram === null) this.refreshDerived();
+  }
+
+  /** Đánh dấu / mở lại trạng thái hết quà của một chương trình. */
+  toggleOutOfStock(p: PromoProgram): void {
+    p.outOfStock = !p.outOfStock;
+    this.editingProgram = null;
+    this.persist();
+  }
+
+  addPeriod(p: PromoProgram): void {
+    p.periods.push({ from: this.viewDate, to: this.viewDate });
+    this.persist();
+  }
+
+  removePeriod(p: PromoProgram, i: number): void {
+    p.periods.splice(i, 1);
+    this.persist();
+  }
+
+  setPeriodField(
+    p: PromoProgram,
+    i: number,
+    field: "from" | "to",
+    value: string,
+  ): void {
+    if (!value) return;
+    p.periods[i][field] = value;
+    this.persist();
   }
 
   setInfo(field: "shop" | "period" | "author", value: string): void {
@@ -878,6 +1422,7 @@ export class PromoGiftsComponent implements OnInit {
       rows: [new Array(headers.length).fill(null)],
       totalsRow: null,
       notes: [],
+      periods: [],
     });
     this.editingProgram = this.data.programs.length - 1;
     this.persist();
@@ -891,19 +1436,15 @@ export class PromoGiftsComponent implements OnInit {
   }
 
   clearData(): void {
+    this.shopBooks[this.selectedShop] = null;
     this.data = null;
-    this.refreshSimulator();
     this.editingProgram = null;
     this.editInfo = false;
     this.query = "";
     this.error = "";
     this.notice = "";
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-      localStorage.setItem(CLEARED_KEY, "1");
-    } catch {
-      /* ignore */
-    }
+    this.saveBooks();
+    this.refreshDerived();
   }
 
   async onFileSelected(event: Event): Promise<void> {
@@ -946,24 +1487,195 @@ export class PromoGiftsComponent implements OnInit {
       parsed.importedAt = new Date().toLocaleString("vi-VN", {
         timeZone: "Asia/Ho_Chi_Minh",
       });
-      this.data = parsed;
-      this.refreshSimulator();
-      this.editingProgram = null;
-      this.editInfo = false;
-      this.query = "";
-      this.notice = `Đã import ${parsed.programs.length} chương trình từ sheet "${SHEET_NAME}".`;
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
-        localStorage.removeItem(CLEARED_KEY);
-      } catch {
-        /* dữ liệu vẫn hiển thị trong phiên này dù không lưu được */
-      }
+      // KHÔNG áp dụng ngay: mở màn hình review để người dùng kiểm tra trước.
+      // Dữ liệu hiện tại của các nhà vẫn nguyên vẹn cho tới khi bấm OK.
+      this.review = parsed;
+      this.reviewFileShop = detectShopCode(parsed.shop, this.shops);
+      this.reviewTarget = this.reviewFileShop || this.selectedShop;
+      this.reviewRows = parsed.programs.reduce((n, x) => n + x.rows.length, 0);
+      this.reviewAccounting = parsed.programs.reduce(
+        (n, x) => n + this.programAccounting(x),
+        0,
+      );
+      this.reviewWarnings = this.buildReviewWarnings(parsed);
     } catch (e) {
       this.error = `Không đọc được file Excel: ${e instanceof Error ? e.message : e}`;
     } finally {
       this.importing = false;
     }
   }
+
+  /** Các điểm bất thường cần người dùng để ý khi review file mới đọc. */
+  private buildReviewWarnings(book: PromoWorkbook): string[] {
+    const warnings: string[] = [];
+    const numOf = (title: string) => {
+      const m = title.match(/chương trình\s*(\d+)/i);
+      return m ? m[1] : "";
+    };
+    const byNum = new Map<string, number>();
+    for (const p of book.programs) {
+      const n = numOf(p.title);
+      if (n) byNum.set(n, (byNum.get(n) || 0) + 1);
+    }
+    for (const [n, count] of byNum) {
+      if (count > 1) {
+        warnings.push(
+          `Có ${count} chương trình cùng mang số ${n} — kiểm tra lại đánh số trong file.`,
+        );
+      }
+    }
+    for (const p of book.programs) {
+      if (!p.headers.length) {
+        warnings.push(`"${p.title}" — không nhận diện được bảng dữ liệu (không thấy dòng tiêu đề STT).`);
+        continue;
+      }
+      if (!p.rows.length) {
+        warnings.push(`"${p.title}" — không có dòng quà nào.`);
+      }
+      if (p.time && !p.periods.length) {
+        warnings.push(
+          `"${p.title}" — không đọc được khoảng ngày từ cột Thời gian ("${p.time}"), sẽ chạy theo kỳ áp dụng chung.`,
+        );
+      }
+      if (this.thresholdCol(p) >= 0) {
+        if (!p.name) {
+          warnings.push(
+            `"${p.title}" — chưa có Tên CT; khi hiển thị ở POS sẽ mượn tên của chương trình đầu tiên có tên.`,
+          );
+        }
+        const codeCol = this.colByHeader(p, /mã hàng/i);
+        const nameCol = this.colByHeader(p, /tên sản phẩm/i);
+        let noCode = 0;
+        for (const row of p.rows) {
+          const code = codeCol >= 0 ? String(row[codeCol] ?? "").trim() : "";
+          const name = nameCol >= 0 ? String(row[nameCol] ?? "").trim() : "";
+          if (!code && name) noCode++;
+        }
+        if (noCode) {
+          warnings.push(
+            `"${p.title}" — có ${noCode} dòng quà không có mã hàng (vẫn hiển thị theo tên).`,
+          );
+        }
+      }
+    }
+    return warnings;
+  }
+
+  /** OK ở màn hình review: ghi dữ liệu vào nhà đích và chuyển sang nhà đó. */
+  applyReview(): void {
+    if (!this.review) return;
+    const book = this.review;
+    const target = this.reviewTarget || this.selectedShop;
+    this.shopBooks[target] = book;
+    this.selectedShop = target;
+    this.data = book;
+    this.review = null;
+    this.editingProgram = null;
+    this.editInfo = false;
+    this.query = "";
+    this.error = "";
+    this.saveBooks();
+    this.refreshDerived();
+    const label =
+      this.shops.find((x) => x.code === target)?.label ?? target;
+    this.notice = `Đã áp dụng ${book.programs.length} chương trình cho ${label} (file ${book.fileName}).`;
+  }
+
+  /** Huỷ ở màn hình review: vứt dữ liệu vừa đọc, dữ liệu các nhà giữ nguyên. */
+  cancelReview(): void {
+    this.review = null;
+  }
+
+  /** Nhãn của một shop theo mã (NT25...). */
+  shopLabelOf(code: string): string {
+    return this.shops.find((x) => x.code === code)?.label ?? code;
+  }
+
+  /** Dữ liệu hiện có của nhà đích đang chọn ở màn hình review (để báo sẽ thay thế). */
+  reviewTargetBook(): PromoWorkbook | null {
+    return this.shopBooks[this.reviewTarget] ?? null;
+  }
+}
+
+/** Ghép ngày/tháng/năm thành chuỗi ISO, sai ngày (31/02...) thì trả "". */
+function isoDate(d: string, m: string, y: string): string {
+  const dd = Number(d);
+  const mm = Number(m);
+  const yy = Number(y);
+  if (!dd || !mm || !yy || mm < 1 || mm > 12 || dd < 1 || dd > 31) return "";
+  const dt = new Date(yy, mm - 1, dd);
+  if (dt.getFullYear() !== yy || dt.getMonth() !== mm - 1 || dt.getDate() !== dd) return "";
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  return `${yy}-${p2(mm)}-${p2(dd)}`;
+}
+
+/**
+ * Đọc các khoảng ngày "dd/mm[/yyyy] - dd/mm[/yyyy]" trong một chuỗi, ví dụ
+ * "05/12-12/12/2026 và 24/12-03/01/2026". Năm thiếu được mượn từ đầu còn lại;
+ * nếu ngày đầu > ngày cuối thì có 2 cách hiểu (mùa kết thúc ở năm sau / đợt
+ * chạy sang năm sau) — ưu tiên cách hiểu TRÙNG với khoảng ngữ cảnh (kỳ áp
+ * dụng chung của file) nếu có, không có ngữ cảnh thì hiểu theo mùa.
+ */
+function parseDateRanges(
+  text: string,
+  context?: { from: string; to: string }[],
+): { from: string; to: string }[] {
+  if (!text) return [];
+  const norm = String(text).replace(/đến/gi, "-").replace(/ngày/gi, " ");
+  const re = /(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\s*-\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?/g;
+  const out: { from: string; to: string }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(norm)) !== null) {
+    const year = m[3] || m[6] || String(new Date().getFullYear());
+    let from = isoDate(m[1], m[2], year);
+    let to = isoDate(m[4], m[5], year);
+    if (!from || !to) continue;
+    if (from > to) {
+      // Ngày đầu > ngày cuối: hoặc mùa bắt đầu từ năm trước (năm ghi ở cuối
+      // thuộc về ngày kết thúc), hoặc đợt chạy sang năm sau (năm ghi ở cuối
+      // thuộc về ngày bắt đầu — kiểu "24/12-03/01/2026"). Cả hai đều có thể.
+      const prevYear = String(Number(year) - 1);
+      const nextYear = String(Number(year) + 1);
+      const candA = { from: isoDate(m[1], m[2], prevYear) || from, to };
+      const candB = { from, to: isoDate(m[4], m[5], nextYear) || to };
+      const overlaps = (c: { from: string; to: string }) =>
+        (context || []).some((r) => c.from <= r.to && c.to >= r.from);
+      const pick =
+        context && context.length
+          ? overlaps(candB)
+            ? candB
+            : overlaps(candA)
+              ? candA
+              : candB
+          : candA;
+      from = pick.from;
+      to = pick.to;
+    }
+    if (from && to && from <= to) out.push({ from, to });
+  }
+  return out;
+}
+
+/** Suy mã shop (SHOP0025...) từ dòng tên nhà trong file, khớp với danh sách shop. */
+function detectShopCode(
+  shopText: string,
+  shops: { code: string }[],
+): string {
+  const digits = String(shopText || "").match(/(\d+)\s*$/);
+  if (!digits) return "";
+  const code = "SHOP" + digits[1].padStart(4, "0");
+  return shops.some((x) => x.code === code) ? code : "";
+}
+
+/** Đảm bảo mọi chương trình đều có periods (dữ liệu cũ/mẫu chưa có thì đọc từ cột Thời gian). */
+function normalizeBook(book: PromoWorkbook): PromoWorkbook {
+  const context = parseDateRanges(book.period);
+  for (const p of book.programs) {
+    if (!Array.isArray(p.periods)) {
+      p.periods = parseDateRanges(p.time, context);
+    }
+  }
+  return book;
 }
 
 /** Đọc sheet DANH SÁCH CTKM (dạng mảng dòng) thành danh sách chương trình. */
@@ -1003,6 +1715,7 @@ function parsePromoSheet(rows: unknown[][]): PromoWorkbook {
         rows: [],
         totalsRow: null,
         notes: [],
+        periods: [],
       };
       book.programs.push(current);
       continue;
@@ -1038,6 +1751,12 @@ function parsePromoSheet(rows: unknown[][]): PromoWorkbook {
     if (current.headers.length && cells.some((c) => c !== "")) {
       current.rows.push(row.slice(0, current.headers.length));
     }
+  }
+  // Lịch áp dụng của từng chương trình: đọc từ cột Thời gian, lấy kỳ áp dụng
+  // chung của file làm ngữ cảnh chọn năm cho các khoảng qua năm mới.
+  const context = parseDateRanges(book.period);
+  for (const p of book.programs) {
+    p.periods = parseDateRanges(p.time, context);
   }
   return book;
 }
