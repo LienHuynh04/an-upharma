@@ -37,6 +37,9 @@ interface PromoProgram {
 
 type PromoStatus = "active" | "upcoming" | "expired";
 
+/** Trang này chỉ quản lí quà cho 3 nhà chính của chuỗi An. */
+const PROMO_SHOP_CODES = ["SHOP0025", "SHOP0097", "SHOP0144"];
+
 interface PromoRowMeta {
   out?: boolean;
   from?: string;
@@ -951,10 +954,14 @@ const SHEET_NAME = "DANH SÁCH CTKM";
       }
       .promo-pos-panel {
         background: #f4f6fb;
+        color: #1c2733;
         border-radius: 12px;
         padding: 12px 14px;
         max-height: 430px;
         overflow-y: auto;
+      }
+      .promo-pos-panel .text-secondary {
+        color: #68707c !important;
       }
       .promo-pos-item {
         background: #fff;
@@ -1040,7 +1047,10 @@ export class PromoGiftsComponent implements OnInit {
     // trong phiên đăng nhập (ví dụ dữ liệu mẫu của NT25), rồi mặc định mở
     // vào một nhà ĐÃ có dữ liệu để mở trang là thấy ngay.
     for (const code of Object.keys(this.shopBooks)) {
-      if (!this.shops.some((x) => x.code === code)) {
+      if (
+        PROMO_SHOP_CODES.includes(code) &&
+        !this.shops.some((x) => x.code === code)
+      ) {
         this.shops.push({ code, label: this.shopLabel(code) });
       }
     }
@@ -1066,16 +1076,18 @@ export class PromoGiftsComponent implements OnInit {
             | undefined)
         : undefined;
       if (Array.isArray(lst) && lst.length) {
-        return lst
+        const codes = lst
           .map((x) => String(x.ShopCode || ""))
-          .filter(Boolean)
-          .sort()
-          .map((code) => ({ code, label: this.shopLabel(code) }));
+          .filter((code) => PROMO_SHOP_CODES.includes(code))
+          .sort();
+        if (codes.length) {
+          return codes.map((code) => ({ code, label: this.shopLabel(code) }));
+        }
       }
     } catch {
       /* ignore */
     }
-    return ["SHOP0025", "SHOP0097", "SHOP0144"].map((code) => ({
+    return PROMO_SHOP_CODES.map((code) => ({
       code,
       label: this.shopLabel(code),
     }));
