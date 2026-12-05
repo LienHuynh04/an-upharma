@@ -33,11 +33,9 @@ interface PromoProgram {
   /** Thông tin riêng theo TỪNG DÒNG quà, song song với rows (cùng index):
    *  hết quà riêng của món đó + khoảng ngày áp dụng riêng của món đó. */
   rowMeta: PromoRowMeta[];
-  /** Đánh dấu tay: chương trình đã hết quà (kho quà nằm ngoài file Excel). */
-  outOfStock?: boolean;
 }
 
-type PromoStatus = "active" | "upcoming" | "expired" | "out";
+type PromoStatus = "active" | "upcoming" | "expired";
 
 interface PromoRowMeta {
   out?: boolean;
@@ -336,14 +334,24 @@ const SHEET_NAME = "DANH SÁCH CTKM";
           </div>
         </div>
 
+        <div class="promo-accordion mb-3">
         <div
-          class="card mb-3"
+          class="card promo-panel"
           *ngFor="let p of data.programs; let pi = index"
         >
           <div
-            class="promo-program-head px-3 py-2 d-flex justify-content-between align-items-start gap-2"
+            class="promo-program-head px-3 py-2 d-flex justify-content-between align-items-center gap-2"
           >
-            <div>
+            <button
+              type="button"
+              class="promo-collapse-btn"
+              [attr.aria-label]="isCollapsed(p) ? 'Mở bảng này' : 'Thu gọn bảng này'"
+              [title]="isCollapsed(p) ? 'Mở bảng này' : 'Thu gọn bảng này'"
+              (click)="toggleCollapse(p)"
+            >
+              <span class="promo-chevron" [class.promo-chevron-closed]="isCollapsed(p)">❯</span>
+            </button>
+            <div class="flex-grow-1" style="cursor: pointer" (click)="toggleCollapse(p)">
               <div class="fw-bold">{{ p.title }}</div>
               <div class="small" *ngIf="p.name || p.time">
                 <span *ngIf="p.name"
@@ -372,19 +380,13 @@ const SHEET_NAME = "DANH SÁCH CTKM";
             <div class="d-flex gap-1 flex-shrink-0">
               <button
                 type="button"
-                class="btn btn-outline-light btn-sm"
-                (click)="toggleCollapse(p)"
-              >
-                {{ isCollapsed(p) ? "▸ Mở bảng" : "▾ Thu gọn" }}
-              </button>
-              <button
-                type="button"
                 class="btn btn-sm"
-                [class.btn-danger]="p.outOfStock"
-                [class.btn-outline-light]="!p.outOfStock"
-                (click)="toggleOutOfStock(p)"
+                [class.btn-danger]="isOutFilterOn(p)"
+                [class.btn-outline-light]="!isOutFilterOn(p)"
+                title="Lọc của bảng này: chỉ hiện các món đã đánh dấu hết quà"
+                (click)="toggleOutFilter(p)"
               >
-                {{ p.outOfStock ? "↩ Mở lại" : "📦 Hết quà" }}
+                📦 Hết quà
               </button>
               <button
                 type="button"
@@ -456,13 +458,6 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                   </span>
                 </div>
               </div>
-            </div>
-
-            <div class="alert alert-danger py-2 small mb-2" *ngIf="p.outOfStock">
-              📦 Chương trình này đang <strong>hết quà</strong> — giỏ POS sẽ
-              không tính chương trình này. Các dòng quà vẫn hiển thị bên dưới
-              để xem và sửa; trạng thái này chỉ áp dụng cho riêng chương trình
-              này, không ảnh hưởng các chương trình khác.
             </div>
 
             <div class="table-responsive" *ngIf="p.headers.length">
@@ -566,15 +561,20 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                       Không có dòng nào khớp bộ lọc.
                     </td>
                   </tr>
-                  <tr *ngIf="p.totalsRow && !query && !filterFrom && !filterTo" class="table-warning fw-bold">
-                    <td *ngFor="let cell of p.totalsRow; let i = index">
-                      {{ fmtCell(p, i, cell) }}
-                    </td>
-                    <td></td>
-                    <td></td>
-                  </tr>
                 </tbody>
               </table>
+            </div>
+
+            <div
+              class="promo-totals-line"
+              *ngIf="p.totalsRow && !query && !filterFrom && !filterTo"
+            >
+              <ng-container *ngFor="let cell of p.totalsRow; let i = index">
+                <span *ngIf="i === 0" class="fw-bold">{{ cell }}</span>
+                <span *ngIf="i > 0 && cell !== null && cell !== ''">
+                  · {{ p.headers[i] }}: <b>{{ fmtCell(p, i, cell) }}</b>
+                </span>
+              </ng-container>
             </div>
 
             <div class="mb-2">
@@ -623,6 +623,7 @@ const SHEET_NAME = "DANH SÁCH CTKM";
               </button>
             </div>
           </div>
+        </div>
         </div>
 
         <p class="text-secondary small">
@@ -767,13 +768,16 @@ const SHEET_NAME = "DANH SÁCH CTKM";
                     <tr *ngFor="let row of p.rows" [class.promo-sub-row]="isBlank(row[0])">
                       <td *ngFor="let cell of row; let i = index">{{ fmtCell(p, i, cell) }}</td>
                     </tr>
-                    <tr *ngIf="p.totalsRow" class="table-warning fw-bold">
-                      <td *ngFor="let cell of p.totalsRow; let i = index">
-                        {{ fmtCell(p, i, cell) }}
-                      </td>
-                    </tr>
                   </tbody>
                 </table>
+              </div>
+              <div class="promo-totals-line" *ngIf="p.totalsRow">
+                <ng-container *ngFor="let cell of p.totalsRow; let i = index">
+                  <span *ngIf="i === 0" class="fw-bold">{{ cell }}</span>
+                  <span *ngIf="i > 0 && cell !== null && cell !== ''">
+                    · {{ p.headers[i] }}: <b>{{ fmtCell(p, i, cell) }}</b>
+                  </span>
+                </ng-container>
               </div>
               <div
                 class="alert alert-warning py-1 px-2 small mb-1"
@@ -854,14 +858,75 @@ const SHEET_NAME = "DANH SÁCH CTKM";
         display: flex;
         align-items: flex-start;
         justify-content: center;
-        overflow-y: auto;
+        overflow: hidden;
         padding: 24px 12px;
       }
       .promo-review-card {
         width: min(1060px, 96vw);
+        max-height: calc(100vh - 48px);
+      }
+      .promo-review-card > .card-header,
+      .promo-review-card > .card-footer {
+        flex-shrink: 0;
+      }
+      .promo-review-card > .card-body {
+        overflow-y: auto;
+        min-height: 0;
+      }
+      .promo-totals-line {
+        background: #fff3cd;
+        color: #664d03;
+        border: 1px solid #ffecb5;
+        border-radius: 6px;
+        padding: 6px 10px;
+        font-size: 0.85rem;
+        margin-bottom: 8px;
       }
       .promo-row-out td {
         background: rgba(214, 57, 57, 0.07);
+      }
+      /* Nhóm chương trình dạng accordion: các panel xếp chồng, chung viền,
+         bấm đầu panel (hoặc nút mũi tên) để thu/mở bảng. */
+      .promo-accordion {
+        border: 1px solid var(--bs-border-color, #dee2e6);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .promo-accordion .promo-panel {
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        margin: 0;
+      }
+      .promo-accordion .promo-panel + .promo-panel {
+        border-top: 1px solid var(--bs-border-color, #dee2e6);
+      }
+      .promo-collapse-btn {
+        flex-shrink: 0;
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        border: 1.5px solid rgba(255, 255, 255, 0.7);
+        background: transparent;
+        color: #fff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+      .promo-collapse-btn:hover {
+        background: rgba(255, 255, 255, 0.16);
+      }
+      .promo-chevron {
+        display: inline-block;
+        font-size: 16px;
+        font-weight: 700;
+        line-height: 1;
+        transform: rotate(90deg);
+        transition: transform 0.25s ease;
+      }
+      .promo-chevron-closed {
+        transform: rotate(0deg);
       }
       .promo-table {
         table-layout: fixed;
@@ -950,6 +1015,8 @@ export class PromoGiftsComponent implements OnInit {
   editingRow: unknown[] | null = null;
   /** Các chương trình đang thu gọn bảng (chỉ còn hiện phần đầu thẻ). */
   collapsedPrograms = new Set<PromoProgram>();
+  /** Các bảng đang bật lọc chỉ hiện dòng hết quà. */
+  outFilterPrograms = new Set<PromoProgram>();
 
   /** Giả lập giỏ hàng POS: tổng tiền đơn + phần tiền hàng hệ số 1 (HS1). */
   // Kết quả lọc giỏ hàng được TÍNH SẴN mỗi khi dữ liệu/giỏ thay đổi và lưu
@@ -1196,7 +1263,6 @@ export class PromoGiftsComponent implements OnInit {
 
   /** Trạng thái của một chương trình tại một ngày (ISO). */
   private statusOn(p: PromoProgram, dateISO: string): PromoStatus {
-    if (p.outOfStock) return "out";
     const ranges = this.effectivePeriods(p);
     if (!ranges.length) return "active";
     if (ranges.some((r) => r.from <= dateISO && dateISO <= r.to)) return "active";
@@ -1212,8 +1278,6 @@ export class PromoGiftsComponent implements OnInit {
         return "🕐 Sắp tới / Tạm nghỉ";
       case "expired":
         return "⛔ Đã hết hạn";
-      case "out":
-        return "📦 Hết quà";
     }
   }
 
@@ -1225,8 +1289,6 @@ export class PromoGiftsComponent implements OnInit {
         return "bg-warning text-dark";
       case "expired":
         return "bg-secondary";
-      case "out":
-        return "bg-danger";
     }
   }
 
@@ -1266,7 +1328,6 @@ export class PromoGiftsComponent implements OnInit {
           active: 0,
           upcoming: 1,
           expired: 2,
-          out: 3,
         };
         withStatus.sort((x, y) => rank[x.status] - rank[y.status]);
         this.data.programs = withStatus.map((x) => x.p);
@@ -1420,6 +1481,9 @@ export class PromoGiftsComponent implements OnInit {
         row.some((c) => c != null && String(c).toLowerCase().includes(q)),
       );
     }
+    if (this.outFilterPrograms.has(p)) {
+      rows = rows.filter((row) => this.isRowOut(p, row));
+    }
     if (this.filterFrom || this.filterTo) {
       rows = rows.filter((row) => this.rowIntersectsFilter(p, row));
     }
@@ -1549,11 +1613,18 @@ export class PromoGiftsComponent implements OnInit {
     }
   }
 
-  toggleOutOfStock(p: PromoProgram): void {
-    p.outOfStock = !p.outOfStock;
-    this.editingProgram = null;
-    this.editingRow = null;
-    this.persist();
+  /** Lọc "hết quà" của TỪNG BẢNG: bật thì bảng chỉ hiện các dòng đã đánh
+   *  dấu hết quà (nút 📦 ở cột Action của từng dòng). */
+  isOutFilterOn(p: PromoProgram): boolean {
+    return this.outFilterPrograms.has(p);
+  }
+
+  toggleOutFilter(p: PromoProgram): void {
+    if (this.outFilterPrograms.has(p)) {
+      this.outFilterPrograms.delete(p);
+    } else {
+      this.outFilterPrograms.add(p);
+    }
   }
 
   addPeriod(p: PromoProgram): void {
