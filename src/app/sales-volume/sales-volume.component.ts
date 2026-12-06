@@ -74,7 +74,7 @@ function addUnit(map: Map<string, number>, unit: string, qty: number): void {
 }
 
 function quotaAchievementPct(actual: number, quota: number): number {
-  return quota > 0 ? (actual / quota) * 100 : actual;
+  return quota > 0 ? (actual / quota) * 100 : actual * 100;
 }
 
 interface EmpView {
