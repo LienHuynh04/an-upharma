@@ -347,6 +347,7 @@ function extractRows(response: unknown): RawRecord[] {
                       type="number"
                       class="form-control form-control-sm"
                       min="0"
+                      step="0.1"
                       [placeholder]="item.quota ?? 0"
                       [(ngModel)]="item.shopQuotas[shop.ShopCode]"
                     />
@@ -669,7 +670,7 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
       for (const [shop, value] of Object.entries(raw)) {
         const num = Number(value);
         if (Number.isFinite(num) && num >= 0) {
-          result[shop] = Math.round(num);
+          result[shop] = Math.round(num * 10) / 10;
         }
       }
     }
