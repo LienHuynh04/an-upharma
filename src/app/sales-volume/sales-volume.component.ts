@@ -23,6 +23,8 @@ interface VolumeProductConfig {
   quota: number;
   /** Số khoán riêng theo shop (ưu tiên hơn khoán mặc định). */
   shopQuotas?: Record<string, number>;
+  /** Số khoán riêng toàn chuỗi; không làm thay đổi khoán từng shop. */
+  chainQuota?: number;
   /** Đơn vị tính của số khoán (Hộp, Lọ…) — khớp với cột ĐVT target của bảng khoán. */
   unit?: string;
   /**
@@ -658,10 +660,15 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
     return (items || [])
       .map((raw) => {
         const item = (raw || {}) as Partial<VolumeProductConfig>;
+        const rawChainQuota = item?.chainQuota;
+        const chainQuota = Number(rawChainQuota);
         return {
           code: normalizeCode(item?.code),
           quota: Math.max(0, Math.round(Number(item?.quota) || 0)),
           shopQuotas: this.sanitizeShopQuotas(item?.shopQuotas),
+          ...(rawChainQuota !== undefined && rawChainQuota !== null && Number.isFinite(chainQuota) && chainQuota >= 0
+            ? { chainQuota: Math.round(chainQuota * 10) / 10 }
+            : {}),
           unit: String(item?.unit || "").trim(),
           packSize: Math.max(1, Math.round(Number(item?.packSize) || 1)),
         } as VolumeProductConfig;
@@ -752,15 +759,19 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
     this.configSavedText = "";
     this.cdr.markForCheck();
     try {
-      const items: VolumeProductConfig[] = this.draftItems.map((item) => ({
-        code: item.code,
-        unit: item.unit.trim(),
-        packSize: Math.max(1, Math.round(Number(item.packSize) || 1)),
-        quota: Math.max(0, Math.round(Number(item.quota) || 0)),
-        shopQuotas: this.sanitizeShopQuotas(
-          Object.fromEntries(Object.entries(item.shopQuotas).filter(([, v]) => v !== null && v !== undefined)) as Record<string, number>,
-        ),
-      }));
+      const items: VolumeProductConfig[] = this.draftItems.map((item) => {
+        const chainQuota = this.configItems.find((saved) => saved.code === item.code)?.chainQuota;
+        return {
+          code: item.code,
+          unit: item.unit.trim(),
+          packSize: Math.max(1, Math.round(Number(item.packSize) || 1)),
+          quota: Math.max(0, Math.round(Number(item.quota) || 0)),
+          shopQuotas: this.sanitizeShopQuotas(
+            Object.fromEntries(Object.entries(item.shopQuotas).filter(([, v]) => v !== null && v !== undefined)) as Record<string, number>,
+          ),
+          chainQuota,
+        };
+      });
       const payload: VolumeConfig = { items, updatedAt: Date.now() };
       const response = await fetch(CONFIG_URL, {
         method: "PUT",
@@ -1236,7 +1247,7 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
       }
       const totalQty = shopViews.reduce((sum, s) => sum + s.qty, 0);
       const totalAmount = shopViews.reduce((sum, s) => sum + s.amount, 0);
-      const totalQuota = shopViews.reduce((sum, s) => sum + s.quota, 0);
+      const totalQuota = item.chainQuota ?? shopViews.reduce((sum, s) => sum + s.quota, 0);
       const status: ProductView["status"] = totalQuota <= 0 ? "noquota" : totalQty >= totalQuota ? "done" : "open";
       views.push({
         code: item.code,
