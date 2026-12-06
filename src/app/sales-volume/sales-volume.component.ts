@@ -73,6 +73,10 @@ function addUnit(map: Map<string, number>, unit: string, qty: number): void {
   map.set(unit, (map.get(unit) || 0) + qty);
 }
 
+function quotaAchievementPct(actual: number, quota: number): number {
+  return quota > 0 ? (actual / quota) * 100 : actual;
+}
+
 interface EmpView {
   name: string;
   qty: number;
@@ -241,7 +245,7 @@ function extractRows(response: unknown): RawRecord[] {
                 <span *ngIf="!detailItem.packSize || detailItem.packSize <= 1"> · Mã này bán đúng đơn vị khoán nên tính nguyên, không quy đổi.</span>
               </p>
               <div *ngFor="let calc of detailCalcs" class="mb-4">
-                <h6 class="mb-2">{{ shopLabel(calc.shopCode) }} — {{ shortShopName(calc.shopName) }} <span class="text-secondary fw-normal">· Số khoán: {{ calc.quota > 0 ? fmtQty(calc.quota) + " " + detailItem.unit : "chưa đặt" }}</span></h6>
+                <h6 class="mb-2">{{ shopLabel(calc.shopCode) }} — {{ shortShopName(calc.shopName) }} <span class="text-secondary fw-normal">· Số khoán: {{ fmtQty(calc.quota) }} {{ detailItem.unit }}</span></h6>
                 <ul class="list-unstyled mb-2">
                   <li *ngFor="let line of calc.lines" class="py-1 border-bottom">
                     <span *ngIf="line.divided">Bán lẻ: <strong>{{ fmtQty(line.raw) }} {{ line.unit }}</strong> ÷ {{ detailItem.packSize }} = <strong>{{ fmtQty(line.converted) }} {{ detailItem.unit }}</strong></span>
@@ -251,6 +255,7 @@ function extractRows(response: unknown): RawRecord[] {
                   <li class="py-2">
                     Thực đạt: <strong>{{ fmtQty(calc.total) }} {{ detailItem.unit }}</strong>
                     <span *ngIf="calc.quota > 0"> trên khoán {{ fmtQty(calc.quota) }} {{ detailItem.unit }} → đạt <strong>{{ fmtPct(calc.pct) }}</strong><span *ngIf="calc.remaining > 0" class="text-danger">, còn thiếu {{ fmtQty(calc.remaining) }} {{ detailItem.unit }}</span><span *ngIf="calc.remaining === 0" class="text-success">, đã đủ<span *ngIf="calc.over > 0"> (dư {{ fmtQty(calc.over) }})</span></span></span>
+                    <span *ngIf="calc.quota === 0"> → đạt <strong>{{ fmtPct(calc.pct) }}</strong></span>
                   </li>
                 </ul>
                 <div *ngIf="calc.employees.length">
@@ -436,7 +441,7 @@ function extractRows(response: unknown): RawRecord[] {
                   <span class="text-secondary d-block small">{{ product.name }}<span *ngIf="product.unit"> · ĐVT: {{ product.unit }}</span></span>
                 </td>
                 <ng-container *ngFor="let cell of product.shops">
-                  <td class="text-end">{{ cell.quota > 0 ? fmtQty(cell.quota) : "—" }}</td>
+                  <td class="text-end">{{ fmtQty(cell.quota) }}</td>
                   <td class="text-end">
                     <strong>{{ fmtQty(cell.qty) }}</strong>
                     <span *ngIf="cell.remaining > 0" class="text-danger d-block small">còn thiếu {{ fmtQty(cell.remaining) }}</span>
@@ -455,7 +460,7 @@ function extractRows(response: unknown): RawRecord[] {
                     </div>
                   </td>
                 </ng-container>
-                <td class="text-end">{{ product.totalQuota > 0 ? fmtQty(product.totalQuota) : "—" }}</td>
+                <td class="text-end">{{ fmtQty(product.totalQuota) }}</td>
                 <td class="text-end">
                   <strong>{{ fmtQty(product.totalQty) }}</strong>
                   <span *ngIf="product.remaining > 0" class="text-danger d-block small">còn thiếu {{ fmtQty(product.remaining) }}</span>
@@ -519,7 +524,7 @@ function extractRows(response: unknown): RawRecord[] {
                     <span class="fw-bold">{{ row.product.code }}</span>
                     <span class="text-secondary d-block small">{{ row.product.name }}<span *ngIf="row.product.unit"> · ĐVT: {{ row.product.unit }}</span></span>
                   </td>
-                  <td class="text-end">{{ row.shop.quota > 0 ? fmtQty(row.shop.quota) : "—" }}</td>
+                  <td class="text-end">{{ fmtQty(row.shop.quota) }}</td>
                   <td class="text-end">
                     <strong>{{ fmtQty(row.shop.qty) }}</strong>
                     <span *ngIf="row.shop.remaining > 0" class="text-danger d-block small">còn thiếu {{ fmtQty(row.shop.remaining) }}</span>
@@ -1142,7 +1147,7 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
                 name,
                 summary: part.lines.map((line) => `${this.fmtQty(line.raw)} ${line.unit}`).join(" + "),
                 qty: part.total,
-                pct: quota > 0 ? (part.total / quota) * 100 : null,
+                pct: quotaAchievementPct(part.total, quota),
               };
             })
             .filter((entry) => entry.qty > 0)
@@ -1154,7 +1159,7 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
         quota,
         lines: converted.lines,
         total: converted.total,
-        pct: quota > 0 ? (converted.total / quota) * 100 : null,
+        pct: quotaAchievementPct(converted.total, quota),
         remaining: Math.max(0, quota - converted.total),
         over: Math.max(0, converted.total - quota),
         employees,
@@ -1212,7 +1217,7 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
               name,
               qty: empQty,
               amount: emp.amount,
-              pctQuota: quota > 0 ? (empQty / quota) * 100 : null,
+              pctQuota: quotaAchievementPct(empQty, quota),
               share: qty > 0 ? (empQty / qty) * 100 : 0,
             };
           })
@@ -1223,7 +1228,7 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
           qty,
           amount: shopAgg?.amount || 0,
           quota,
-          pct: quota > 0 ? (qty / quota) * 100 : null,
+          pct: quotaAchievementPct(qty, quota),
           remaining: Math.max(0, quota - qty),
           over: Math.max(0, qty - quota),
           employees,
@@ -1240,7 +1245,7 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
         totalQty,
         totalAmount,
         totalQuota,
-        pct: totalQuota > 0 ? (totalQty / totalQuota) * 100 : null,
+        pct: quotaAchievementPct(totalQty, totalQuota),
         remaining: Math.max(0, totalQuota - totalQty),
         over: Math.max(0, totalQty - totalQuota),
         status,
@@ -1300,7 +1305,7 @@ export class SalesVolumeComponent implements OnInit, OnDestroy {
         shop: cell,
         cells: this.employeeNames.map((name) => {
           const emp = byName.get(name);
-          return { qty: emp?.qty || 0, pctQuota: emp ? emp.pctQuota : cell.quota > 0 ? 0 : null };
+          return { qty: emp?.qty || 0, pctQuota: emp ? emp.pctQuota : quotaAchievementPct(0, cell.quota) };
         }),
       });
     }
