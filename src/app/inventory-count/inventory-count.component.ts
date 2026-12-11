@@ -12,6 +12,7 @@ import {
   FinalReview,
   ShopCatalogIndexEntry,
   StaffCountService,
+  StockSnapshot,
 } from "../staff-count.service";
 import { LoginResponse, RawRecord, ResourceResponse, ShopInfo, UpharmaService } from "../upharma.service";
 import { onTabReattach } from "../tab-reuse.strategy";
@@ -100,6 +101,13 @@ interface CountSession {
   submittedAt?: number;
   /** Staff mode: finished but the submission has not reached the server yet. */
   submitPending?: boolean;
+  /**
+   * Staff mode: system stock per counted code, captured the moment the
+   * sheet was completed and frozen into the submission so the manager's
+   * comparison never drifts. Never rendered in staff mode (blind count).
+   */
+  capturedStock?: Record<string, { q: number; p: number }>;
+  stockCapturedAt?: number;
 }
 
 interface InventoryCacheRecord {
@@ -216,6 +224,17 @@ export class InventoryCountComponent implements OnInit {
   finalQuantities: Record<string, number | null> = {};
   savingReview = false;
   reviewNotice = "";
+  /** Frozen end-of-day stock snapshots by `${shop}|${dateKey}`; null = that day has none. */
+  private stockSnapshots = new Map<string, StockSnapshot | null>();
+  /** Which stock the day summary compares against (precomputed label + state). */
+  summaryStockLabel = "";
+  summaryStockMissing = false;
+  summaryBaselineDateKey = "";
+  /** Which stock the open sheet compares against. */
+  sheetStockLabel = "";
+  sheetStockMissing = false;
+  sheetDateKey = "";
+  stampingStock = false;
 
   constructor(
     private readonly upharmaService: UpharmaService,
@@ -940,15 +959,24 @@ export class InventoryCountComponent implements OnInit {
       shopName: session.shopName,
       createdAt: session.createdAt,
       completedAt: session.completedAt || Date.now(),
+      ...(session.capturedStock && session.stockCapturedAt
+        ? { stockCapturedAt: session.stockCapturedAt }
+        : {}),
       items: session.products
         .filter((product) => product.countedQuantity !== null)
-        .map((product) => ({
-          code: product.code,
-          name: product.name,
-          unit: product.unit,
-          countedQuantity: product.countedQuantity as number,
-          ...(product.outsideCatalog ? { outsideCatalog: true } : {}),
-        })),
+        .map((product) => {
+          const captured = session.capturedStock?.[product.code];
+          return {
+            code: product.code,
+            name: product.name,
+            unit: product.unit,
+            countedQuantity: product.countedQuantity as number,
+            ...(product.outsideCatalog ? { outsideCatalog: true } : {}),
+            ...(captured
+              ? { expectedQuantity: captured.q, unitPrice: captured.p }
+              : {}),
+          };
+        }),
     };
   }
 
@@ -960,6 +988,24 @@ export class InventoryCountComponent implements OnInit {
    */
   private async submitSessionToServer(session: CountSession): Promise<boolean> {
     try {
+      // Freeze the system stock of the counted codes right at completion:
+      // the manager later compares against THIS, however stock moves after.
+      // Captured once and persisted on the session, so a pending-submit
+      // retry sends the same frozen numbers. A failed capture (offline)
+      // never blocks the submission — the review falls back to the day
+      // snapshot / live stock for such sheets.
+      if (!session.capturedStock) {
+        const codes = session.products
+          .filter((product) => product.countedQuantity !== null)
+          .map((product) => product.code);
+        const captured = await this.staffCountService.captureStockForCodes(session.shopCode, codes);
+        if (captured) {
+          session.capturedStock = captured;
+          session.stockCapturedAt = Date.now();
+          this.sessions = this.sessions.map((item) => (item.id === session.id ? session : item));
+          this.saveSessions();
+        }
+      }
       await this.staffCountService.submitCount(this.buildSubmission(session));
       session.submittedAt = Date.now();
       session.submitPending = false;
@@ -1571,6 +1617,13 @@ export class InventoryCountComponent implements OnInit {
 
       this.selectedSubmission = null;
       this.sheetRows = [];
+      // Freeze the comparison baseline: each sheet compares against the
+      // stock snapshot of its own counting day, the summary against the
+      // selected (or last range) day's snapshot.
+      await this.ensureStockSnapshots([
+        ...this.daySubmissions.map((submission) => this.dateKeyOf(submission.completedAt)),
+        this.baselineDateKey(),
+      ]);
       await this.prepareFinalQuantities();
       this.reviewLoaded = true;
       this.computeUncountedProducts();
@@ -1657,26 +1710,225 @@ export class InventoryCountComponent implements OnInit {
     this.sheetRows = [];
   }
 
+  /** yyyy-MM-dd (local) of a timestamp — the stock-snapshot key of that day. */
+  private dateKeyOf(timestamp: number): string {
+    return this.toDateInputValue(new Date(timestamp));
+  }
+
+  /** The day whose stock the summary and uncounted list compare against. */
+  private baselineDateKey(): string {
+    if (this.isDateRange && this.reviewDate !== this.reviewEndDate) {
+      return this.reviewDate > this.reviewEndDate ? this.reviewDate : this.reviewEndDate;
+    }
+    return this.reviewDate;
+  }
+
+  private snapshotCacheKey(dateKey: string): string {
+    return `${this.selectedShopCode}|${dateKey}`;
+  }
+
+  /** Fetches (once per shop and day) the frozen snapshots the review needs. */
+  private async ensureStockSnapshots(dateKeys: string[]): Promise<void> {
+    const missing = Array.from(new Set(dateKeys)).filter(
+      (dateKey) => dateKey && !this.stockSnapshots.has(this.snapshotCacheKey(dateKey)),
+    );
+    await Promise.all(
+      missing.map(async (dateKey) => {
+        const snapshot = await this.staffCountService
+          .getStockSnapshot(this.selectedShopCode, dateKey)
+          .catch(() => null);
+        this.stockSnapshots.set(this.snapshotCacheKey(dateKey), snapshot);
+      }),
+    );
+  }
+
+  /**
+   * Expected-stock lookup for one counting day: the day's frozen snapshot
+   * when it exists, otherwise the live catalog. Sheets from before
+   * snapshots existed have no frozen stock — their numbers keep drifting
+   * with current stock, and the label next to the table says so.
+   */
+  private expectedMapFor(
+    dateKey: string,
+  ): Map<string, { name: string; unit: string; expectedQuantity: number; unitPrice: number }> {
+    const snapshot = this.stockSnapshots.get(this.snapshotCacheKey(dateKey));
+    if (snapshot) {
+      return new Map(
+        Object.entries(snapshot.items).map(([code, item]) => [
+          code,
+          {
+            name: item.n || code,
+            unit: item.u || "",
+            expectedQuantity: Number(item.q) || 0,
+            unitPrice: Number(item.p) || 0,
+          },
+        ]),
+      );
+    }
+    return new Map(
+      this.catalogProducts.map((product) => [
+        product.code,
+        {
+          name: product.name,
+          unit: product.unit,
+          expectedQuantity: product.expectedQuantity,
+          unitPrice: product.unitPrice,
+        },
+      ]),
+    );
+  }
+
+  /** Human label for which stock a review table compares against. */
+  private stockLabelFor(dateKey: string): { label: string; missing: boolean } {
+    const snapshot = this.stockSnapshots.get(this.snapshotCacheKey(dateKey));
+    if (!snapshot) {
+      return {
+        label: `Chưa có ảnh tồn kho ngày ${this.formatDisplayDate(dateKey)} — đang so với tồn kho hiện tại, số sẽ còn thay đổi khi tồn kho đổi.`,
+        missing: true,
+      };
+    }
+    if (snapshot.source === "stamped") {
+      const when = new Intl.DateTimeFormat("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      }).format(new Date(snapshot.stampedAt || snapshot.savedAt));
+      return {
+        label: `Ảnh tồn kho chốt lúc ${when} (không phải tồn cuối ngày kiểm kê).`,
+        missing: false,
+      };
+    }
+    return { label: `So với tồn kho cuối ngày ${this.formatDisplayDate(dateKey)}.`, missing: false };
+  }
+
+  /**
+   * Freezes the CURRENT stock as the comparison baseline for a past day
+   * that has no end-of-day snapshot (sheets from before snapshots existed).
+   * The true stock of that day is gone; this only stops the numbers from
+   * drifting further, and the label keeps saying when it was stamped.
+   */
+  async stampStockSnapshot(dateKey: string): Promise<void> {
+    if (this.staffMode || this.stampingStock || !dateKey) return;
+    if (!this.catalogProducts.length) {
+      this.submissionsError = "Chưa tải được tồn kho hiện tại để chốt. Thử tải lại trang rồi chốt lại.";
+      return;
+    }
+    const confirmed = window.confirm(
+      `Chốt tồn kho HIỆN TẠI làm mốc so sánh cho ngày ${this.formatDisplayDate(dateKey)}?\n\n` +
+        "Tồn kho thật của ngày đó không còn khôi phục được. Sau khi chốt, các số đối chiếu của ngày này sẽ đứng yên theo tồn kho lúc chốt.",
+    );
+    if (!confirmed) return;
+    this.stampingStock = true;
+    try {
+      // Never overwrite a real end-of-day snapshot that a failed fetch
+      // hid from us: re-read before writing, and adopt it if it exists.
+      const existing = await this.staffCountService
+        .getStockSnapshot(this.selectedShopCode, dateKey)
+        .catch(() => null);
+      if (existing && existing.source !== "stamped") {
+        this.stockSnapshots.set(this.snapshotCacheKey(dateKey), existing);
+        this.computeUncountedProducts();
+        this.buildDaySummary();
+        if (this.selectedSubmission) this.buildSheetRows();
+        this.reviewNotice = `Ngày ${this.formatDisplayDate(dateKey)} đã có ảnh tồn kho cuối ngày — đã dùng ảnh đó, không chốt đè.`;
+        return;
+      }
+      const items: StockSnapshot["items"] = {};
+      for (const product of this.catalogProducts) {
+        if (/[.$#[\]\/]/.test(product.code)) continue;
+        items[product.code] = {
+          q: product.expectedQuantity,
+          p: product.unitPrice,
+          n: product.name,
+          u: product.unit,
+        };
+      }
+      const snapshot: StockSnapshot = {
+        shopCode: this.selectedShopCode,
+        dateKey,
+        savedAt: Date.now(),
+        source: "stamped",
+        stampedAt: Date.now(),
+        items,
+      };
+      await this.staffCountService.saveStockSnapshot(snapshot);
+      this.stockSnapshots.set(this.snapshotCacheKey(dateKey), snapshot);
+      this.computeUncountedProducts();
+      this.buildDaySummary();
+      if (this.selectedSubmission) this.buildSheetRows();
+      this.reviewNotice = `Đã chốt tồn kho hiện tại cho ngày ${this.formatDisplayDate(dateKey)} — từ nay số đối chiếu của ngày này đứng yên.`;
+    } catch (error) {
+      this.submissionsError = this.errorText(error);
+    } finally {
+      this.stampingStock = false;
+    }
+  }
+
+  /** Frozen at-completion stock per code across the loaded sheets; the latest sheet counting a code wins. */
+  private capturedStockByCode(): Map<string, { expectedQuantity: number; unitPrice: number }> {
+    const captured = new Map<string, { expectedQuantity: number; unitPrice: number }>();
+    for (const submission of this.daySubmissions) {
+      for (const item of submission.items) {
+        if (typeof item.expectedQuantity === "number") {
+          captured.set(item.code, {
+            expectedQuantity: item.expectedQuantity,
+            unitPrice: item.unitPrice ?? 0,
+          });
+        }
+      }
+    }
+    return captured;
+  }
+
   private buildSheetRows(): void {
     const submission = this.selectedSubmission;
     if (!submission) {
       this.sheetRows = [];
+      this.sheetStockLabel = "";
+      this.sheetStockMissing = false;
+      this.sheetDateKey = "";
       return;
     }
-    const expectedByCode = new Map(this.catalogProducts.map((product) => [product.code, product]));
+    this.sheetDateKey = this.dateKeyOf(submission.completedAt);
+    const allCaptured =
+      submission.items.length > 0 &&
+      submission.items.every((item) => typeof item.expectedQuantity === "number");
+    if (allCaptured) {
+      const when = new Intl.DateTimeFormat("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      }).format(new Date(submission.stockCapturedAt || submission.completedAt));
+      this.sheetStockLabel = `SL tồn kho lấy lúc hoàn thành phiếu (${when}) — không thay đổi khi tồn kho đổi.`;
+      this.sheetStockMissing = false;
+    } else {
+      const stock = this.stockLabelFor(this.sheetDateKey);
+      this.sheetStockLabel = stock.label;
+      this.sheetStockMissing = stock.missing;
+    }
+    const expectedByCode = this.expectedMapFor(this.sheetDateKey);
     const seenCodes = new Set<string>();
     const rows: SheetRow[] = [];
     for (const item of submission.items) {
       if (seenCodes.has(item.code)) continue;
       seenCodes.add(item.code);
       const expected = expectedByCode.get(item.code);
+      const captured = typeof item.expectedQuantity === "number";
       rows.push({
         code: item.code,
         name: expected?.name || item.name,
         unit: expected?.unit || item.unit || "",
-        expectedQuantity: expected ? expected.expectedQuantity : null,
+        expectedQuantity: captured
+          ? (item.expectedQuantity as number)
+          : expected
+            ? expected.expectedQuantity
+            : null,
         countedQuantity: item.countedQuantity,
-        unitPrice: expected?.unitPrice ?? 0,
+        unitPrice: captured ? (item.unitPrice ?? expected?.unitPrice ?? 0) : (expected?.unitPrice ?? 0),
         otherCounts: this.otherCountsFor(item.code, submission.staffUid),
       });
     }
@@ -1716,23 +1968,40 @@ export class InventoryCountComponent implements OnInit {
         sums.set(item.code, (sums.get(item.code) ?? 0) + item.countedQuantity);
       }
     }
-    const expectedByCode = new Map(this.catalogProducts.map((product) => [product.code, product]));
+    this.summaryBaselineDateKey = this.baselineDateKey();
+    const summaryStock = this.stockLabelFor(this.summaryBaselineDateKey);
+    this.summaryStockMissing = summaryStock.missing;
+    const expectedByCode = this.expectedMapFor(this.summaryBaselineDateKey);
+    const capturedByCode = this.capturedStockByCode();
     const codes = new Set<string>();
     for (const sums of sumsByStaff.values()) {
       for (const code of sums.keys()) codes.add(code);
     }
+    const captureNote =
+      codes.size > 0 && capturedByCode.size >= codes.size
+        ? "SL tồn kho lấy lúc hoàn thành phiếu."
+        : capturedByCode.size > 0
+          ? "Một số mã lấy SL tồn kho lúc hoàn thành phiếu."
+          : "";
+    this.summaryStockLabel = [captureNote, summaryStock.label].filter(Boolean).join(" ");
     const rows: DaySummaryRow[] = [];
     const duplicates: DuplicateRow[] = [];
     for (const code of codes) {
       const expected = expectedByCode.get(code);
+      const captured = capturedByCode.get(code);
+      const expectedQuantity = captured
+        ? captured.expectedQuantity
+        : expected
+          ? expected.expectedQuantity
+          : null;
       const anyItem = this.daySubmissions.flatMap((entry) => entry.items).find((entry) => entry.code === code);
       const counts = staff.map(({ uid }) => {
         const value = sumsByStaff.get(uid)?.get(code);
         return value === undefined ? null : value;
       });
       const totalCounted = counts.reduce((total: number, value) => total + (value ?? 0), 0);
-      const difference = expected ? totalCounted - expected.expectedQuantity : null;
-      const unitPrice = expected?.unitPrice ?? 0;
+      const difference = expectedQuantity !== null ? totalCounted - expectedQuantity : null;
+      const unitPrice = captured ? captured.unitPrice || (expected?.unitPrice ?? 0) : (expected?.unitPrice ?? 0);
       const countedBy = staff
         .map((member, index) => ({ staffName: member.name, quantity: counts[index] }))
         .filter((entry): entry is { staffName: string; quantity: number } => entry.quantity !== null);
@@ -1740,7 +2009,7 @@ export class InventoryCountComponent implements OnInit {
         code,
         name: expected?.name || anyItem?.name || code,
         unit: expected?.unit || anyItem?.unit || "",
-        expectedQuantity: expected ? expected.expectedQuantity : null,
+        expectedQuantity,
         counts,
         totalCounted,
         difference,
@@ -1755,7 +2024,7 @@ export class InventoryCountComponent implements OnInit {
           code,
           name: expected?.name || anyItem?.name || code,
           unit: expected?.unit || anyItem?.unit || "",
-          expectedQuantity: expected ? expected.expectedQuantity : null,
+          expectedQuantity,
           counts: countedBy,
           agrees: spread === 0,
           spread,
@@ -1874,14 +2143,24 @@ export class InventoryCountComponent implements OnInit {
       for (const item of submission.items) countedCodes.add(item.code);
     }
     this.countedCodeCount = countedCodes.size;
-    this.uncountedProducts = this.catalogProducts
+    // Uncounted baseline: the selected day's frozen stock when it exists,
+    // so a past day lists what had stock THAT day, not what has stock now.
+    const snapshot = this.stockSnapshots.get(this.snapshotCacheKey(this.baselineDateKey()));
+    const baseline = snapshot
+      ? Object.entries(snapshot.items).map(([code, item]) => ({
+          code,
+          name: item.n || code,
+          unit: item.u || "",
+          expectedQuantity: Number(item.q) || 0,
+        }))
+      : this.catalogProducts.map((product) => ({
+          code: product.code,
+          name: product.name,
+          unit: product.unit,
+          expectedQuantity: product.expectedQuantity,
+        }));
+    this.uncountedProducts = baseline
       .filter((product) => product.expectedQuantity > 0 && !countedCodes.has(product.code))
-      .map((product) => ({
-        code: product.code,
-        name: product.name,
-        unit: product.unit,
-        expectedQuantity: product.expectedQuantity,
-      }))
       .sort((first, second) => first.name.localeCompare(second.name, "vi", { sensitivity: "base" }));
     this.uncountedUnits = Array.from(new Set(this.uncountedProducts.map((product) => product.unit))).sort((a, b) =>
       a.localeCompare(b, "vi", { sensitivity: "base" }),
@@ -2016,7 +2295,8 @@ export class InventoryCountComponent implements OnInit {
     this.exporting = true;
     this.errorMessage = "";
     try {
-      const expectedByCode = new Map(this.catalogProducts.map((product) => [product.code, product]));
+      const expectedByCode = this.expectedMapFor(this.baselineDateKey());
+      const capturedByCode = this.capturedStockByCode();
       const staffNames = Array.from(new Set(this.daySubmissions.map((entry) => entry.staffName)));
       // Same rule as the on-screen summary: EVERY submitted sheet in the
       // selected day or range is summed, so the export matches the screen.
@@ -2042,6 +2322,15 @@ export class InventoryCountComponent implements OnInit {
       const comparisonHighlightRows: number[] = [];
       const comparisonRows = Array.from(codes).map((code, codeIndex) => {
         const expected = expectedByCode.get(code);
+        const captured = capturedByCode.get(code);
+        const expectedQuantity = captured
+          ? captured.expectedQuantity
+          : expected
+            ? expected.expectedQuantity
+            : null;
+        const unitPrice = captured
+          ? captured.unitPrice || (expected?.unitPrice ?? 0)
+          : (expected?.unitPrice ?? 0);
         const anyItem = this.daySubmissions
           .flatMap((entry) => entry.items)
           .find((entry) => entry.code === code);
@@ -2049,7 +2338,7 @@ export class InventoryCountComponent implements OnInit {
           "Mã SP": code,
           "Tên SP": expected?.name || anyItem?.name || "",
           "Đơn vị": expected?.unit || anyItem?.unit || "",
-          "SL tồn kho": expected ? expected.expectedQuantity : "",
+          "SL tồn kho": expectedQuantity !== null ? expectedQuantity : "",
         };
         for (const staffName of staffNames) {
           record[`SL đếm - ${staffName}`] = latestCount(staffName, code);
@@ -2061,10 +2350,10 @@ export class InventoryCountComponent implements OnInit {
         record["Tổng NV đếm"] = countedValues.length
           ? countedValues.reduce((total, value) => total + value, 0)
           : "";
-        record["Đơn giá"] = expected && expected.unitPrice > 0 ? expected.unitPrice : "";
+        record["Đơn giá"] = unitPrice > 0 ? unitPrice : "";
         record["Tiền chênh (tổng)"] =
-          expected && expected.unitPrice > 0 && typeof record["Tổng NV đếm"] === "number"
-            ? ((record["Tổng NV đếm"] as number) - expected.expectedQuantity) * expected.unitPrice
+          expectedQuantity !== null && unitPrice > 0 && typeof record["Tổng NV đếm"] === "number"
+            ? ((record["Tổng NV đếm"] as number) - expectedQuantity) * unitPrice
             : "";
         return record;
       });
@@ -2101,15 +2390,22 @@ export class InventoryCountComponent implements OnInit {
         if (usedSheetNames.has(sheetName)) sheetName = `${sheetName.slice(0, 27)} (2)`;
         usedSheetNames.add(sheetName);
         const rowsByCode = new Map<string, Record<string, unknown>>();
+        const sheetExpectedByCode = this.expectedMapFor(this.dateKeyOf(submission.completedAt));
         for (const item of submission.items) {
-          const expected = expectedByCode.get(item.code);
+          const expected = sheetExpectedByCode.get(item.code);
+          const expectedQuantity =
+            typeof item.expectedQuantity === "number"
+              ? item.expectedQuantity
+              : expected
+                ? expected.expectedQuantity
+                : null;
           rowsByCode.set(item.code, {
             "Mã SP": item.code,
             "Tên sản phẩm": expected?.name || item.name || "",
             "Đơn vị": expected?.unit || item.unit || "",
-            "SL tồn kho": expected ? expected.expectedQuantity : "",
+            "SL tồn kho": expectedQuantity !== null ? expectedQuantity : "",
             "SL đếm": item.countedQuantity,
-            "Lệch (đếm - tồn)": expected ? item.countedQuantity - expected.expectedQuantity : "",
+            "Lệch (đếm - tồn)": expectedQuantity !== null ? item.countedQuantity - expectedQuantity : "",
           });
         }
         const highlightRows: number[] = [];

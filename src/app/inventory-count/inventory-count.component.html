@@ -119,6 +119,10 @@
               <div class="page-pretitle">CHI TIẾT PHIẾU · {{ selectedShopCode }}</div>
               <h3 class="card-title">Phiếu của {{ selectedSubmission.staffName }}</h3>
               <div class="text-secondary small">Nộp {{ selectedSubmission.completedAt | date: "HH:mm dd/MM/yyyy" }} · {{ sheetRows.length }} mã · Tiền chênh lệch: <span class="fw-semibold" [class.text-danger]="sheetDifferenceTotal < 0" [class.text-success]="sheetDifferenceTotal > 0">{{ formatMoney(sheetDifferenceTotal) }} đ</span></div>
+              <div class="text-secondary small" *ngIf="sheetStockLabel">
+                {{ sheetStockLabel }}
+                <button class="btn btn-outline-primary btn-sm ms-2" type="button" *ngIf="sheetStockMissing" (click)="stampStockSnapshot(sheetDateKey)" [disabled]="stampingStock">📌 Chốt tồn kho hiện tại cho ngày này</button>
+              </div>
             </ng-container>
           </div>
           <div class="d-flex flex-wrap align-items-center gap-2" *ngIf="selectedSubmission">
@@ -443,6 +447,9 @@
             <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
               <strong>{{ isDateRange && reviewDate !== reviewEndDate ? "Bảng tổng kết khoảng ngày" : "Bảng tổng kết ngày" }}</strong>
               <span class="badge bg-blue-lt text-blue">{{ daySummaryRows.length }} mã đã đếm</span>
+              <span class="text-secondary small" *ngIf="summaryStockLabel">{{ summaryStockLabel }}</span>
+              <button class="btn btn-outline-primary btn-sm" type="button" *ngIf="summaryStockMissing" (click)="stampStockSnapshot(summaryBaselineDateKey)" [disabled]="stampingStock">📌 Chốt tồn kho hiện tại cho ngày này</button>
+              <span class="text-success small" *ngIf="reviewNotice">{{ reviewNotice }}</span>
             </div>
             <div class="table-responsive review-table-scroll">
               <table class="table table-sm table-vcenter card-table table-hover">
