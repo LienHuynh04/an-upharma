@@ -1098,6 +1098,18 @@ async function run() {
       }
     }
 
+    // Daily stock snapshot: freeze today's stock per shop so count review
+    // compares sheets against their own counting day. Fully guarded.
+    if (resourceName === 'inventory' && db) {
+      try {
+        await syncStockSnapshots({ db, shopResults });
+      } catch (snapshotError) {
+        console.warn(
+          `[stock_snapshot] Lỗi chụp tồn kho theo ngày (bỏ qua): ${snapshotError instanceof Error ? snapshotError.message : String(snapshotError)}`,
+        );
+      }
+    }
+
     const resourceData = {
       success: true,
       resource: resourceName,
@@ -1857,7 +1869,7 @@ async function ensureStaffRules() {
   }
 }
 
-module.exports = { parseHiddenShopCodes, resolveShopsToSync, DEFAULT_HIDDEN_SHOP_CODES, buildShopCatalogItems, mergeStaffRules, STAFF_RULES_NODES };
+module.exports = { parseHiddenShopCodes, resolveShopsToSync, DEFAULT_HIDDEN_SHOP_CODES, buildShopCatalogItems, buildStockSnapshotItems, mergeStaffRules, STAFF_RULES_NODES };
 
 /** Mirrors parseNumericValue in src/app/inventory-utils.ts (incl. vi formats). */
 function parseShopCatalogNumber(value) {
@@ -1961,6 +1973,97 @@ async function uploadShopCatalogs(db, shops, allShopsData) {
   }
   if (Object.keys(index).length) {
     await db.ref("shop_catalog_index").set(index);
+  }
+}
+
+const SHOP_CATALOG_PRICE_KEYS = ["Price", "Gia", "GiaBan", "SalePrice", "RetailPrice", "UnitPrice", "PriceVAT", "PriceSell"];
+
+/**
+ * Aggregates one shop's raw inventory rows into the daily stock snapshot
+ * item map: { code: { q, p, n, u } } — total quantity across lots, first
+ * positive unit price, name, unit. Mirrors aggregateProducts() in the
+ * counting page so the frozen numbers match what the manager saw live.
+ * Zero-stock codes are kept: a counted code with stock 0 must compare
+ * against 0, not "unknown". Codes RTDB cannot use as keys are skipped.
+ */
+function buildStockSnapshotItems(rows) {
+  const items = {};
+  for (const row of rows || []) {
+    const code = String(pick(row, SHOP_CATALOG_CODE_KEYS) || "").trim();
+    if (!code || /[.$#[\]\/]/.test(code)) continue;
+    const quantity = parseShopCatalogNumber(pick(row, SHOP_CATALOG_QTY_KEYS));
+    const price = parseShopCatalogNumber(pick(row, SHOP_CATALOG_PRICE_KEYS));
+    const existing = items[code];
+    if (existing) {
+      existing.q += quantity;
+      if (existing.p === 0 && price > 0) existing.p = price;
+      if (!existing.n) existing.n = String(pick(row, SHOP_CATALOG_NAME_KEYS) || "").trim();
+      if (!existing.u) existing.u = String(pick(row, SHOP_CATALOG_UNIT_KEYS) || "").trim();
+    } else {
+      items[code] = {
+        q: quantity,
+        p: price > 0 ? price : 0,
+        n: String(pick(row, SHOP_CATALOG_NAME_KEYS) || "").trim() || code,
+        u: String(pick(row, SHOP_CATALOG_UNIT_KEYS) || "").trim(),
+      };
+    }
+  }
+  return items;
+}
+
+const STOCK_SNAPSHOT_KEEP_DAYS = 90;
+
+/**
+ * Daily stock snapshot for inventory-count review: one node per shop per
+ * Vietnam calendar day under hidden_products/stock_snapshots/<shop>/<date>.
+ * Every hourly run overwrites today's node, so it converges to the last
+ * sync of the day — the count review then compares a sheet against the
+ * stock of ITS counting day instead of whatever stock is current when the
+ * manager opens the page days later. Shops whose inventory fetch failed
+ * (carried previous data) are skipped: stamping stale rows with today's
+ * date would freeze a wrong baseline. The caller guards the whole step.
+ */
+async function syncStockSnapshots({ db, shopResults }) {
+  const dateKey = formatDateOnly(new Date());
+  const cutoff = formatDateOnly(
+    new Date(Date.now() - STOCK_SNAPSHOT_KEEP_DAYS * 24 * 60 * 60 * 1000),
+  );
+  for (const result of shopResults || []) {
+    const shop = result.shop;
+    if (!shop || result.carriedPrevious) continue;
+    const rows = result.mappedArray || [];
+    if (!rows.length) continue;
+    try {
+      const items = buildStockSnapshotItems(rows);
+      const codes = Object.keys(items);
+      if (!codes.some((code) => items[code].q > 0)) {
+        console.warn(`[stock_snapshot] Bỏ qua ${shop.ShopCode}: không mã nào có tồn > 0.`);
+        continue;
+      }
+      await db.ref(`hidden_products/stock_snapshots/${shop.ShopCode}/${dateKey}`).set({
+        shopCode: shop.ShopCode,
+        dateKey,
+        savedAt: Date.now(),
+        source: "sync",
+        items,
+      });
+      console.log(`[stock_snapshot] ${shop.ShopCode} ${dateKey}: ${codes.length} mã.`);
+      // Prune snapshots older than the keep window (keys sort by date).
+      const oldSnap = await db
+        .ref(`hidden_products/stock_snapshots/${shop.ShopCode}`)
+        .orderByKey()
+        .endAt(cutoff)
+        .once('value');
+      const existing = oldSnap.val() || {};
+      for (const key of Object.keys(existing)) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(key) && key < cutoff) {
+          await db.ref(`hidden_products/stock_snapshots/${shop.ShopCode}/${key}`).remove();
+          console.log(`[stock_snapshot] Đã xoá ảnh cũ ${shop.ShopCode} ${key}.`);
+        }
+      }
+    } catch (error) {
+      console.warn(`[stock_snapshot] Lỗi ${shop.ShopCode}:`, error.message || error);
+    }
   }
 }
 

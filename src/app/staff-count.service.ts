@@ -1,5 +1,6 @@
 import { Injectable } from "@angular/core";
 import { environment } from "../environments/environment";
+import { normalizeInventoryRow, parseNumericValue } from "./inventory-utils";
 
 /**
  * Realtime Database access for the staff inventory-count feature.
@@ -50,6 +51,15 @@ export interface CountSubmissionItem {
   unit: string;
   countedQuantity: number;
   outsideCatalog?: boolean;
+  /**
+   * System stock captured the moment the sheet was completed and frozen
+   * into the submission, so the manager's comparison never drifts when
+   * stock moves afterwards. Absent on sheets submitted before this
+   * existed or when the capture fetch failed (offline submit).
+   */
+  expectedQuantity?: number;
+  /** Unit price at capture time (for the money difference). */
+  unitPrice?: number;
 }
 
 export interface CountSubmission {
@@ -60,6 +70,8 @@ export interface CountSubmission {
   shopName: string;
   createdAt: number;
   completedAt: number;
+  /** When the frozen per-item stock was captured (normally right at completion). */
+  stockCapturedAt?: number;
   items: CountSubmissionItem[];
 }
 
@@ -108,6 +120,33 @@ export interface FinalReview {
   items: { code: string; finalQuantity: number | null }[];
 }
 
+/** One product inside a frozen daily stock snapshot. */
+export interface StockSnapshotItem {
+  /** Total stock quantity across lots. */
+  q: number;
+  /** Unit price (0 when unknown). */
+  p: number;
+  n: string;
+  u: string;
+}
+
+/**
+ * One shop-day of frozen stock for count review, stored at
+ * hidden_products/stock_snapshots/<shop>/<yyyy-MM-dd>. The sync job
+ * overwrites today's node hourly (source "sync"), so it settles as the
+ * end-of-day stock; for older days without one, the manager can freeze
+ * the current stock instead (source "stamped") so the comparison stops
+ * drifting. Sheets always compare against their own counting day.
+ */
+export interface StockSnapshot {
+  shopCode: string;
+  dateKey: string;
+  savedAt: number;
+  source: string;
+  stampedAt?: number;
+  items: Record<string, StockSnapshotItem>;
+}
+
 @Injectable({ providedIn: "root" })
 export class StaffCountService {
   private get dbUrl(): string {
@@ -139,6 +178,67 @@ export class StaffCountService {
   async getGlobalCatalog(): Promise<ShopCatalogItem[]> {
     const data = await this.readJson<{ items?: ShopCatalogItem[] } | null>("product_catalog.json");
     return Array.isArray(data?.items) ? data.items : [];
+  }
+
+  /** Frozen stock of one shop-day, or null when that day has no snapshot. */
+  async getStockSnapshot(shopCode: string, dateKey: string): Promise<StockSnapshot | null> {
+    const data = await this.readJson<StockSnapshot | null>(
+      `hidden_products/stock_snapshots/${encodeURIComponent(shopCode)}/${encodeURIComponent(dateKey)}.json`,
+    );
+    if (!data || typeof data !== "object" || !data.items || typeof data.items !== "object") {
+      return null;
+    }
+    return {
+      shopCode: String(data.shopCode || shopCode),
+      dateKey: String(data.dateKey || dateKey),
+      savedAt: Number(data.savedAt || 0),
+      source: String(data.source || "sync"),
+      stampedAt: data.stampedAt ? Number(data.stampedAt) : undefined,
+      items: data.items,
+    };
+  }
+
+  /** Writes a manager-stamped snapshot (hidden_products is publicly writable). */
+  async saveStockSnapshot(snapshot: StockSnapshot): Promise<void> {
+    await this.writeJson(
+      `hidden_products/stock_snapshots/${encodeURIComponent(snapshot.shopCode)}/${encodeURIComponent(snapshot.dateKey)}.json`,
+      snapshot,
+    );
+  }
+
+  /**
+   * Reads the shop's current stock for the given codes from the synced
+   * inventory node, aggregated exactly like the manager catalog (quantity
+   * summed across lots, first positive price). Called once when a sheet
+   * is completed so the frozen stock travels with the submission; the
+   * numbers are never shown to the staffer. Returns null when the read
+   * fails — the sheet still submits, just without frozen stock.
+   */
+  async captureStockForCodes(
+    shopCode: string,
+    codes: string[],
+  ): Promise<Record<string, { q: number; p: number }> | null> {
+    try {
+      const rows = await this.readJson<unknown>(
+        `shops/${encodeURIComponent(shopCode)}/upharma_data/inventory/data.json`,
+      );
+      if (!Array.isArray(rows) || rows.length === 0) return null;
+      const wanted = new Set(codes);
+      const captured: Record<string, { q: number; p: number }> = {};
+      for (const code of wanted) captured[code] = { q: 0, p: 0 };
+      rows.forEach((rawRow, index) => {
+        if (!rawRow || typeof rawRow !== "object") return;
+        const item = normalizeInventoryRow(rawRow as Record<string, unknown>, index);
+        if (!wanted.has(item.productCode)) return;
+        const entry = captured[item.productCode];
+        entry.q += parseNumericValue(item.quantity);
+        const price = parseNumericValue(item.price);
+        if (entry.p === 0 && price > 0) entry.p = price;
+      });
+      return captured;
+    } catch {
+      return null;
+    }
   }
 
   async submitCount(submission: CountSubmission): Promise<void> {
