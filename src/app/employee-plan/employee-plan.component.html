@@ -291,16 +291,6 @@
           </button>
         </header>
 
-        <div class="employee-detail-response" *ngIf="activeTab as responseTab">
-          <div>
-            <span>RespCode</span>
-            <strong>{{ formatDetailValue(responseTab.respCode) }}</strong>
-          </div>
-          <div>
-            <span>RespText</span>
-            <strong>{{ formatDetailValue(responseTab.respText) }}</strong>
-          </div>
-        </div>
 
         <div class="employee-detail-content">
           <section class="employee-detail-section" *ngFor="let section of detailSections">
@@ -313,11 +303,6 @@
             </dl>
           </section>
         </div>
-
-        <footer class="employee-detail-footer">
-          <span>Giá trị được hiển thị theo dữ liệu API trả về.</span>
-          <button type="button" class="btn btn-primary" (click)="closeEmployeeDetails()">Đóng</button>
-        </footer>
       </section>
     </div>
   </div>
