@@ -1,5 +1,5 @@
 import { CommonModule } from "@angular/common";
-import { Component, OnInit } from "@angular/core";
+import { Component, HostListener, OnInit } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { UpharmaService } from "../upharma.service";
 
@@ -27,9 +27,12 @@ interface EmployeePlanItem {
   ModifyID: number;
   TimeApprove: string;
   ApproveID: number;
+  ApproveName: string;
   TimeApprove2: string;
   ApproveID2: number;
   Status: number;
+  InvoiceKD: number;
+  ImageKD: number;
 }
 
 interface EmployeePlanResponse {
@@ -38,10 +41,20 @@ interface EmployeePlanResponse {
   EmployeePlanLst: EmployeePlanItem[];
 }
 
+interface EmployeePlanDetailSection {
+  title: string;
+  fields: { key: keyof EmployeePlanItem; label: string }[];
+}
+
 interface ShopPlanTab {
   shopCode: string;
   shopName: string;
   loading: boolean;
+  loaded: boolean;
+  loadedMonth: number | null;
+  loadedYear: number | null;
+  respCode: number | null;
+  respText: string;
   errorText: string;
   items: EmployeePlanItem[];
 }
@@ -56,18 +69,74 @@ interface ShopPlanTab {
 export class EmployeePlanComponent implements OnInit {
   readonly endpoint = "/EmployeePlan/GetEmployeePlanLst";
   readonly monthOptions = Array.from({ length: 12 }, (_, index) => index + 1);
-  // Default to the current month (same convention as the report page);
-  // previously hardcoded to October.
-  selectedMonth = new Date().getMonth() + 1;
-  selectedYear = new Date().getFullYear();
+  readonly yearOptions = Array.from({ length: 7 }, (_, index) => new Date().getFullYear() - 3 + index);
+  selectedMonth = 2;
+  selectedYear = 2027;
   tabs: ShopPlanTab[] = [];
   activeShopCode = "";
+  selectedEmployee: EmployeePlanItem | null = null;
+  readonly detailSections: EmployeePlanDetailSection[] = [
+    {
+      title: "Nhân viên và kỳ",
+      fields: [
+        { key: "RowID", label: "Mã bản ghi" },
+        { key: "uPharmaID", label: "Mã người dùng" },
+        { key: "EmployeeName", label: "Họ tên" },
+        { key: "EmployeeCode", label: "Mã nhân viên" },
+        { key: "ShopCode", label: "Mã nhà thuốc" },
+        { key: "MonthS", label: "Tháng" },
+        { key: "YearS", label: "Năm" },
+      ],
+    },
+    {
+      title: "Chỉ tiêu",
+      fields: [
+        { key: "Amount", label: "Doanh số mục tiêu" },
+        { key: "QuantityInvoice", label: "Số hóa đơn mục tiêu" },
+        { key: "QuantityCusNew", label: "Khách hàng mới mục tiêu" },
+        { key: "QuantityCus", label: "Khách hàng mục tiêu" },
+        { key: "PointRatio", label: "Hệ số mục tiêu" },
+      ],
+    },
+    {
+      title: "Kết quả thực tế",
+      fields: [
+        { key: "AmountR", label: "Doanh số thực tế" },
+        { key: "QuantityInvoiceR", label: "Số hóa đơn thực tế" },
+        { key: "QuantityCusNewR", label: "Khách hàng mới thực tế" },
+        { key: "QuantityCusR", label: "Khách hàng thực tế" },
+        { key: "PointRatioR", label: "Hệ số thực tế" },
+        { key: "InvoiceKD", label: "Hóa đơn KD" },
+        { key: "ImageKD", label: "Ảnh KD" },
+      ],
+    },
+    {
+      title: "Tạo và cập nhật",
+      fields: [
+        { key: "TimeCreate", label: "Thời gian tạo" },
+        { key: "CreateID", label: "Người tạo (ID)" },
+        { key: "TimeModify", label: "Thời gian cập nhật" },
+        { key: "ModifyID", label: "Người cập nhật (ID)" },
+      ],
+    },
+    {
+      title: "Phê duyệt",
+      fields: [
+        { key: "Status", label: "Trạng thái (mã)" },
+        { key: "TimeApprove", label: "Thời gian duyệt" },
+        { key: "ApproveID", label: "Người duyệt (ID)" },
+        { key: "ApproveName", label: "Người duyệt" },
+        { key: "TimeApprove2", label: "Thời gian duyệt cấp 2" },
+        { key: "ApproveID2", label: "Người duyệt cấp 2 (ID)" },
+      ],
+    },
+  ];
 
   constructor(private readonly upharmaService: UpharmaService) {}
 
   ngOnInit(): void {
     this.initTabs();
-    void this.loadAllShops();
+    void this.loadActiveShop();
   }
 
   get activeTab(): ShopPlanTab | undefined {
@@ -96,12 +165,19 @@ export class EmployeePlanComponent implements OnInit {
       shopCode: shop.ShopCode,
       shopName: shop.ShopName,
       loading: false,
+      loaded: false,
+      loadedMonth: null,
+      loadedYear: null,
+      respCode: null,
+      respText: "",
       errorText: "",
       items: [],
     }));
 
     if (!this.activeShopCode || !this.tabs.some((tab) => tab.shopCode === this.activeShopCode)) {
-      this.activeShopCode = this.tabs[0]?.shopCode || "";
+      this.activeShopCode = this.tabs.some((tab) => tab.shopCode === "SHOP0097")
+        ? "SHOP0097"
+        : this.tabs[0]?.shopCode || "";
     }
   }
 
@@ -109,63 +185,57 @@ export class EmployeePlanComponent implements OnInit {
     return this.tabs.some((tab) => tab.loading);
   }
 
-  get completedShopCount(): number {
-    return this.tabs.filter((tab) => !tab.loading).length;
-  }
-
-  async loadAllShops(forceRefresh = false): Promise<void> {
+  selectShop(shopCode: string): void {
     if (this.hasLoadingTabs()) {
       return;
     }
 
-    const session = this.upharmaService.ensureLogin();
-    const shops = this.upharmaService.getActiveShops();
+    this.activeShopCode = shopCode;
+    void this.loadActiveShop();
+  }
 
-    if (shops.length === 0) {
-      this.initTabs();
+  async loadActiveShop(forceRefresh = false): Promise<void> {
+    if (this.hasLoadingTabs()) {
       return;
     }
 
-    this.initTabs();
-    this.tabs.forEach((tab) => {
-      tab.loading = true;
-      tab.errorText = "";
-      tab.items = [];
-    });
+    const tab = this.activeTab;
+    if (
+      !tab ||
+      (tab.loaded && tab.loadedMonth === this.selectedMonth && tab.loadedYear === this.selectedYear && !forceRefresh)
+    ) {
+      return;
+    }
 
-    const shopsToLoad = [...shops];
-    const loadNextShop = async (): Promise<void> => {
-      let shop = shopsToLoad.shift();
-      while (shop) {
-        const currentShop = shop;
-        const tab = this.tabs.find((entry) => entry.shopCode === currentShop.ShopCode);
-        if (tab) {
-          try {
-            const response = await this.upharmaService.callEndpoint<EmployeePlanResponse>(this.endpoint, {
-              Month: this.selectedMonth,
-              Year: this.selectedYear,
-              Token: session.Token,
-              uPharmaID: String(session.UserInfo.uPharmaID),
-              ShopCode: currentShop.ShopCode,
-            }, { forceRefresh });
+    const session = this.upharmaService.ensureLogin();
+    const month = this.selectedMonth;
+    const year = this.selectedYear;
+    tab.loading = true;
+    tab.errorText = "";
+    tab.items = [];
+    tab.respCode = null;
+    tab.respText = "";
 
-            tab.items = Array.isArray(response.EmployeePlanLst) ? response.EmployeePlanLst : [];
-            tab.errorText = "";
-          } catch (error) {
-            if (!this.isInvalidTokenError(error)) {
-              tab.errorText = error instanceof Error ? error.message : String(error);
-            }
-            tab.items = [];
-          } finally {
-            tab.loading = false;
-          }
-        }
-        shop = shopsToLoad.shift();
-      }
-    };
+    try {
+      const response = await this.upharmaService.callEndpoint<EmployeePlanResponse>(this.endpoint, {
+        Month: month,
+        Year: year,
+        Token: session.Token,
+        uPharmaID: String(session.UserInfo.uPharmaID),
+        ShopCode: tab.shopCode,
+      }, { forceRefresh });
 
-    const workerCount = Math.min(4, shopsToLoad.length);
-    await Promise.all(Array.from({ length: workerCount }, () => loadNextShop()));
+      tab.items = Array.isArray(response.EmployeePlanLst) ? response.EmployeePlanLst : [];
+      tab.respCode = response.RespCode;
+      tab.respText = response.RespText;
+    } catch (error) {
+      tab.errorText = error instanceof Error ? error.message : String(error);
+    } finally {
+      tab.loading = false;
+      tab.loaded = true;
+      tab.loadedMonth = month;
+      tab.loadedYear = year;
+    }
   }
 
   formatNumber(value: number): string {
@@ -213,7 +283,26 @@ export class EmployeePlanComponent implements OnInit {
     return `${Math.round(value)}%`;
   }
 
-  private isInvalidTokenError(error: unknown): boolean {
-    return error instanceof Error && error.message.trim().toLowerCase() === "token không hợp lệ, vui lòng đăng nhập lại";
+  openEmployeeDetails(item: EmployeePlanItem): void {
+    this.selectedEmployee = item;
+  }
+
+  closeEmployeeDetails(): void {
+    this.selectedEmployee = null;
+  }
+
+  formatDetailValue(value: unknown): string {
+    if (value === "") {
+      return "(để trống)";
+    }
+    if (value === null) {
+      return "null";
+    }
+    return value === undefined ? "—" : String(value);
+  }
+
+  @HostListener("document:keydown.escape")
+  onEscapeKey(): void {
+    this.closeEmployeeDetails();
   }
 }

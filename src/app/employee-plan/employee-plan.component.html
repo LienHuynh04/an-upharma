@@ -4,6 +4,7 @@
       <div class="col">
         <div class="page-pretitle">KẾ HOẠCH & CHỈ TIÊU</div>
         <h2 class="page-title">Chỉ tiêu nhân viên</h2>
+        <div class="text-secondary small mt-1">Dữ liệu được tải trực tiếp từ API theo phiên đăng nhập.</div>
       </div>
     </div>
   </div>
@@ -11,8 +12,31 @@
 
 <div class="page-body">
   <div class="container-xl">
+    <form class="employee-plan-toolbar card mb-3" (ngSubmit)="loadActiveShop(true)">
+      <div class="card-body d-flex flex-wrap align-items-end gap-3">
+        <label class="employee-plan-field">
+          <span>Tháng</span>
+          <select class="form-select" name="month" [(ngModel)]="selectedMonth">
+            <option *ngFor="let month of monthOptions" [ngValue]="month">Tháng {{ month }}</option>
+          </select>
+        </label>
+        <label class="employee-plan-field">
+          <span>Năm</span>
+          <select class="form-select" name="year" [(ngModel)]="selectedYear">
+            <option *ngFor="let year of yearOptions" [ngValue]="year">{{ year }}</option>
+          </select>
+        </label>
+        <button class="btn btn-primary employee-plan-load" type="submit" [disabled]="hasLoadingTabs() || tabs.length === 0">
+          <span *ngIf="hasLoadingTabs()" class="spinner-border spinner-border-sm me-2" role="status"></span>
+          <i *ngIf="!hasLoadingTabs()" class="ti ti-refresh me-2" aria-hidden="true"></i>
+          {{ hasLoadingTabs() ? 'Đang tải...' : 'Tải dữ liệu' }}
+        </button>
+        <span class="employee-plan-period ms-lg-auto">Kỳ báo cáo <strong>{{ selectedMonth }}/{{ selectedYear }}</strong></span>
+      </div>
+    </form>
+
     <div class="alert alert-info" *ngIf="hasLoadingTabs()">
-      Đang tải dữ liệu nhà thuốc ({{ completedShopCount }}/{{ tabs.length }})...
+      Đang gọi API cho nhà thuốc {{ activeTab?.shopCode }}...
     </div>
 
     <!-- Shop Tabs Selection -->
@@ -20,16 +44,21 @@
       <div class="card-header p-0">
         <ul class="nav nav-tabs card-header-tabs nav-fill w-100 m-0">
           <li class="nav-item" *ngFor="let tab of tabs">
-            <a
-              href="javascript:void(0)"
+            <button
+              type="button"
               class="nav-link py-3"
               [class.active]="activeShopCode === tab.shopCode"
-              (click)="activeShopCode = tab.shopCode"
+              [class.disabled]="hasLoadingTabs()"
+              [disabled]="hasLoadingTabs()"
+              [attr.aria-disabled]="hasLoadingTabs()"
+              (click)="selectShop(tab.shopCode)"
             >
               <i class="ti ti-building-store me-2" style="font-size: 1.15rem;"></i>
               <strong>{{ tab.shopCode }}</strong>
-              <span class="badge bg-primary-lt ms-2" [attr.title]="tab.shopName">{{ tab.items.length }} nhân viên</span>
-            </a>
+              <span class="badge bg-primary-lt ms-2" [attr.title]="tab.shopName">
+                {{ tab.loading ? 'Đang tải' : tab.loaded ? tab.items.length + ' nhân viên' : 'Chưa tải' }}
+              </span>
+            </button>
           </li>
         </ul>
       </div>
@@ -40,8 +69,8 @@
     <div class="card" *ngIf="!activeTab">
       <div class="card-body text-center py-5">
         <div class="avatar avatar-md bg-secondary-lt text-secondary mb-3"><i class="ti ti-folder-off" style="font-size: 20px;"></i></div>
-        <h3>Không có dữ liệu</h3>
-        <p class="text-secondary">Chọn shop khác hoặc kiểm tra phiên đăng nhập.</p>
+        <h3>Chưa có nhà thuốc</h3>
+        <p class="text-secondary mb-0">Tài khoản hiện tại chưa có nhà thuốc đang hiển thị để tải chỉ tiêu.</p>
       </div>
     </div>
 
@@ -128,9 +157,23 @@
         </div>
 
         <!-- Employee Cards Grid -->
-        <div class="row row-deck row-cards">
+        <div class="card mb-3" *ngIf="currentTab.items.length === 0">
+          <div class="card-body text-center py-5">
+            <div class="avatar avatar-md bg-secondary-lt text-secondary mb-3">
+              <i class="ti ti-users-minus" style="font-size: 20px;"></i>
+            </div>
+            <h3>Chưa có chỉ tiêu nhân viên</h3>
+            <p class="text-secondary mb-0">API không trả về nhân viên cho {{ currentTab.shopCode }} trong kỳ {{ selectedMonth }}/{{ selectedYear }}.</p>
+          </div>
+        </div>
+        <div class="row row-deck row-cards" *ngIf="currentTab.items.length > 0">
           <div class="col-sm-6 col-lg-4" *ngFor="let item of currentTab.items">
-            <div class="card">
+            <button
+              type="button"
+              class="card employee-plan-card text-start w-100"
+              [attr.aria-label]="'Xem chi tiết chỉ tiêu của ' + item.EmployeeName"
+              (click)="openEmployeeDetails(item)"
+            >
               <div class="card-header py-3">
                 <div>
                   <h3 class="card-title mb-0" style="font-size: 15px;">{{ item.EmployeeName }}</h3>
@@ -208,10 +251,74 @@
                   </div>
                 </div>
               </div>
-            </div>
+              <div class="employee-plan-open-hint">
+                <span>Xem toàn bộ thông tin</span>
+                <i class="ti ti-arrow-up-right" aria-hidden="true"></i>
+              </div>
+            </button>
           </div>
         </div>
       </div>
+    </div>
+
+    <div
+      class="employee-detail-backdrop"
+      *ngIf="selectedEmployee as detail"
+      role="presentation"
+      (click)="closeEmployeeDetails()"
+    >
+      <section
+        class="employee-detail-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="employee-detail-title"
+        tabindex="-1"
+        (click)="$event.stopPropagation()"
+      >
+        <header class="employee-detail-header">
+          <div>
+            <div class="page-pretitle">CHI TIẾT CHỈ TIÊU · {{ detail.ShopCode }}</div>
+            <h2 id="employee-detail-title" class="employee-detail-title">{{ detail.EmployeeName }}</h2>
+            <div class="text-secondary">{{ detail.EmployeeCode }} · Kỳ {{ detail.MonthS }}/{{ detail.YearS }}</div>
+          </div>
+          <button
+            type="button"
+            class="btn btn-icon btn-ghost-secondary"
+            aria-label="Đóng chi tiết"
+            (click)="closeEmployeeDetails()"
+          >
+            <i class="ti ti-x" aria-hidden="true"></i>
+          </button>
+        </header>
+
+        <div class="employee-detail-response" *ngIf="activeTab as responseTab">
+          <div>
+            <span>RespCode</span>
+            <strong>{{ formatDetailValue(responseTab.respCode) }}</strong>
+          </div>
+          <div>
+            <span>RespText</span>
+            <strong>{{ formatDetailValue(responseTab.respText) }}</strong>
+          </div>
+        </div>
+
+        <div class="employee-detail-content">
+          <section class="employee-detail-section" *ngFor="let section of detailSections">
+            <h3>{{ section.title }}</h3>
+            <dl class="employee-detail-grid">
+              <div class="employee-detail-field" *ngFor="let field of section.fields">
+                <dt>{{ field.label }}</dt>
+                <dd>{{ formatDetailValue(detail[field.key]) }}</dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+
+        <footer class="employee-detail-footer">
+          <span>Giá trị được hiển thị theo dữ liệu API trả về.</span>
+          <button type="button" class="btn btn-primary" (click)="closeEmployeeDetails()">Đóng</button>
+        </footer>
+      </section>
     </div>
   </div>
 </div>
